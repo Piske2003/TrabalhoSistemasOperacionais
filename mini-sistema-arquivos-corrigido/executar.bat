@@ -1,32 +1,31 @@
 @echo off
+setlocal
 chcp 65001 >nul
-cd /d "%~dp0"
 echo ================================================
 echo   Mini Sistema de Arquivos - inicializacao
 echo ================================================
 echo.
-where java >nul 2>nul
-if errorlevel 1 (
-  echo ERRO: Java nao encontrado. Instale o JDK 17 ou superior.
+if not exist "%~dp0pom.xml" (
+  echo ERRO: pom.xml nao encontrado. Mantenha executar.bat na pasta do projeto.
   pause
   exit /b 1
 )
 where mvn >nul 2>nul
 if errorlevel 1 (
   echo ERRO: Maven nao encontrado. Instale o Maven e adicione-o ao PATH.
-  echo Alternativa: abra esta pasta no IntelliJ IDEA e execute MainApp.
   pause
   exit /b 1
 )
-echo Iniciando o JavaFX...
+echo Compilando o codigo atual e iniciando o JavaFX...
 echo.
-call mvn javafx:run
-if errorlevel 1 (
+call mvn -f "%~dp0pom.xml" javafx:run
+set "MINIFS_EXIT_CODE=%ERRORLEVEL%"
+if not "%MINIFS_EXIT_CODE%"=="0" (
   echo.
   echo A execucao falhou.
-  echo Se houver outra instancia aberta, feche-a e tente novamente.
+  echo Confira se o Maven esta usando o JDK 17 ou superior com mvn -version.
+  echo Na primeira execucao, o Maven pode precisar baixar dependencias.
   echo Confira as mensagens acima para mais detalhes.
-  pause
-  exit /b 1
 )
 pause
+exit /b %MINIFS_EXIT_CODE%

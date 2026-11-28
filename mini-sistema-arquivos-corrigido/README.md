@@ -1,34 +1,51 @@
 # Mini Sistema de Arquivos
 
-Aplicação didática em Java 17+ e JavaFX para simular um sistema de arquivos em memória. Não cria nem apaga arquivos reais do computador.
+Aplicação didática em Java e JavaFX que simula um sistema de arquivos em memória.
+A árvore de diretórios permite organizar arquivos, enquanto o mapa do disco mostra
+como cada operação ocupa ou libera blocos.
 
-## Requisitos
-- JDK 17 ou superior
-- Apache Maven 3.8+
-- Conexão à internet na primeira execução para baixar dependências Maven
+## Requisitos de software
 
-## Executar no Windows
-1. Extraia a pasta do ZIP.
-2. Abra `mini-sistema-arquivos`.
-3. Dê dois cliques em `executar.bat` ou rode `mvn clean javafx:run` no terminal dessa pasta.
+- **JDK 17 ou superior**. O Maven deve usar esse JDK. Se necessário, configure
+  `JAVA_HOME` para apontar para a pasta de instalação do JDK.
+- **Apache Maven 3.8 ou superior**, com o comando `mvn` disponível no `PATH`.
+- **Ambiente gráfico** para abrir a aplicação JavaFX. O arquivo `executar.bat` é
+  específico do Windows.
+- **Conexão com a internet na primeira execução**, caso as dependências ainda
+  não estejam no cache do Maven. O Maven baixa o JavaFX automaticamente.
 
-## Executar no IntelliJ IDEA
-Abra a pasta como projeto Maven e execute `com.minifs.MainApp`. O JavaFX Maven Plugin configura as dependências necessárias.
+Confira a versão do Maven e o JDK que ele está usando com `mvn -version`.
 
-## Executar no VS Code
-Abra no VS Code a pasta `TrabalhoSistemasOperacionais` (ou diretamente
-`mini-sistema-arquivos-corrigido`) e use `Terminal > Run Task... >
-Executar Mini Sistema de Arquivos (JavaFX)`. A tarefa chama
-`mvn javafx:run` dentro da pasta Maven, configurando o module-path e as
-bibliotecas nativas do JavaFX.
-Evite usar o botão genérico `Run Java` diretamente em `MainApp.java`, pois ele inicia
-a JVM sem o module-path necessário para o JavaFX. Use a tarefa
-`Executar Mini Sistema de Arquivos (JavaFX)` em `Terminal > Run Task...`, que executa
-o Maven com o plugin JavaFX e inclui os módulos e as bibliotecas nativas necessários.
+## Como executar
 
-## Funcionalidades
+Se baixou o projeto em ZIP, extraia os arquivos antes de executar.
+
+**No Windows, pelo arquivo `executar.bat`.** Abra a pasta
+`mini-sistema-arquivos-corrigido` e dê dois cliques em `executar.bat`. O script
+chama o Maven para compilar o projeto e abrir a interface.
+
+**Manualmente, pelo terminal.** A partir da raiz do repositório, execute
+
+```sh
+cd mini-sistema-arquivos-corrigido
+mvn javafx:run
+```
+
+Se o terminal já estiver na pasta que contém o `pom.xml`, execute apenas
+`mvn javafx:run`.
+
+**Pela IDE.** No IntelliJ IDEA, importe a pasta como projeto Maven e execute
+o objetivo `javafx:run` pelo painel Maven. No VS Code, abra a raiz do
+repositório e selecione **Terminal > Run Task... > Executar Mini Sistema de
+Arquivos (JavaFX)**.
+
+## Como funciona
+
 - Árvore virtual de diretórios e arquivos.
 - Criação de pastas e arquivos com tamanho em bytes.
+- Sugestão automática de nomes disponíveis na pasta, como `documento.txt` e
+  `documento (1).txt`.
+- Alteração do tamanho de arquivos com permissão de escrita e realocação dos blocos.
 - Disco virtual com 64 blocos de 1 KiB e bitmap de ocupação.
 - Escolha da estratégia de alocação na tela inicial: encadeada, contígua ou indexada.
 - Ao trocar a estratégia, o disco virtual é reiniciado, removendo pastas, arquivos e usuários.
