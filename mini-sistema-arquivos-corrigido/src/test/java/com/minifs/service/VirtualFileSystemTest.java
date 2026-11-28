@@ -126,6 +126,17 @@ class VirtualFileSystemTest {
         assertThrows(IllegalStateException.class,
                 () -> fs.assignPermissions(file, guest, java.util.Set.of(Permission.READ)));
     }
+
+    @Test void permissionAssignmentUsesTheRegisteredUserIdentity() {
+        VirtualFileSystem fs = new VirtualFileSystem(8, 1024);
+        FsNode file = fs.createFile(fs.getRoot(), "a.txt", 10);
+        User registered = fs.createUser("Convidado");
+
+        fs.assignPermissions(file, new User("CONVIDADO"), java.util.Set.of(Permission.READ));
+
+        assertTrue(file.hasPermission(registered, Permission.READ));
+        assertEquals(java.util.Set.of("admin", "Convidado"), file.getPermissions().keySet());
+    }
     @Test void deletesOnlyWhenCurrentUserHasDeletePermission() {
         VirtualFileSystem fs = new VirtualFileSystem(8, 1024);
         FsNode file = fs.createFile(fs.getRoot(), "a.txt", 10);

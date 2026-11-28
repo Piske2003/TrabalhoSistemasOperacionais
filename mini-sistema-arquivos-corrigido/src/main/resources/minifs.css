@@ -5,3 +5,7 @@
 #allocation-strategy > .list-cell {
     -fx-text-fill: white;
 }
+
+.disk-scroll, .disk-scroll > .viewport {
+    -fx-background-color: transparent;
+}

@@ -5,6 +5,7 @@ import com.minifs.model.AllocationStrategy;
 import com.minifs.model.Permission;
 import com.minifs.model.User;
 import com.minifs.service.VirtualFileSystem;
+import javafx.beans.binding.Bindings;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Parent;
@@ -17,6 +18,8 @@ import java.util.EnumSet;
 import java.util.List;
 
 public class FileSystemController {
+    private static final int DISK_COLUMNS = 8;
+    private static final int DISK_ROWS = 8;
     private final VirtualFileSystem fs = new VirtualFileSystem(64, 1024);
     private final TreeView<FsNode> tree = new TreeView<>();
     private final GridPane diskGrid = new GridPane();
@@ -38,8 +41,10 @@ public class FileSystemController {
         Label title = new Label("MINI GERENCIADOR DE ARQUIVOS - GERENCIAMENTO DE ESPACO EM KERNEL");
         title.setFont(Font.font("Consolas", FontWeight.BOLD, 20));
         title.setStyle("-fx-text-fill: #00ff66;");
+        title.setWrapText(true);
         
         Label subtitle = new Label("Simulador de Alocação de Blocos, Estruturas de Diretórios e Slack Space");
+        subtitle.setWrapText(true);
         subtitle.setFont(Font.font("Consolas", 12));
         subtitle.setStyle("-fx-text-fill: #8b949e;");
         headerText.getChildren().addAll(title, subtitle);
@@ -85,6 +90,7 @@ public class FileSystemController {
 
         Button folder = createTechButton("+ Nova Pasta");
         Button file = createTechButton("+ Novo Arquivo");
+        Button resizeFile = createTechButton("Alterar Tamanho do Arquivo");
         Button permissions = createTechButton("Atribuir Permissões");
         Button delete = createTechButton("Excluir Selecionado");
         Button defragment = createTechButton("Desfragmentar Blocos");
@@ -102,6 +108,7 @@ public class FileSystemController {
 
         folder.setOnAction(e -> createDirectory());
         file.setOnAction(e -> createFile());
+        resizeFile.setOnAction(e -> resizeSelectedFile());
         delete.setOnAction(e -> deleteSelected());
         defragment.setOnAction(e -> defragment());
         permissions.setOnAction(e -> assignPermissions());
@@ -110,7 +117,7 @@ public class FileSystemController {
         stratLabel.setFont(Font.font("Consolas", 11));
         stratLabel.setStyle("-fx-text-fill: #8b949e;");
 
-        left.getChildren().addAll(treeTitle, tree, stratLabel, allocationStrategy, folder, file, permissions, delete, defragment);
+        left.getChildren().addAll(treeTitle, tree, stratLabel, allocationStrategy, folder, file, resizeFile, permissions, delete, defragment);
 
         // Painel Direito (Grid de Blocos do Disco e Logs/Detalhes)
         VBox right = new VBox(12);
@@ -123,12 +130,33 @@ public class FileSystemController {
         diskTitle.setStyle("-fx-text-fill: #00ff66;");
 
         summary.setStyle("-fx-text-fill: #c9d1d9; -fx-font-family: 'Consolas'; -fx-font-size: 12px;");
+        summary.setWrapText(true);
         
         diskGrid.setHgap(8);
         diskGrid.setVgap(8);
         diskGrid.setPadding(new Insets(6, 0, 6, 0));
+        for (int i = 0; i < DISK_COLUMNS; i++) {
+            ColumnConstraints column = new ColumnConstraints();
+            column.setPercentWidth(100.0 / DISK_COLUMNS);
+            diskGrid.getColumnConstraints().add(column);
+        }
+        for (int i = 0; i < DISK_ROWS; i++) {
+            RowConstraints row = new RowConstraints();
+            row.setPercentHeight(100.0 / DISK_ROWS);
+            diskGrid.getRowConstraints().add(row);
+        }
+        diskGrid.setMinWidth(0);
+        diskGrid.setMinHeight(48 * DISK_ROWS + (DISK_ROWS - 1) * diskGrid.getVgap() + 12);
+        ScrollPane diskScroll = new ScrollPane(diskGrid);
+        diskScroll.setFitToWidth(true);
+        diskScroll.setFitToHeight(true);
+        diskScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
+        diskScroll.setMinSize(0, 0);
+        diskScroll.getStyleClass().add("disk-scroll");
+        VBox.setVgrow(diskScroll, Priority.ALWAYS);
 
         Label legend = new Label("■ [Livre: Cinza Escuro]   |   ■ [Dados Úteis: Verde Terminal]   |   ■ [Slack Space: Laranja Alerta]");
+        legend.setWrapText(true);
         legend.setStyle("-fx-text-fill: #8b949e; -fx-font-family: 'Consolas'; -fx-font-size: 11px;");
 
         Label detailTitle = new Label("LOGS & METADADOS DO ITEM SELECIONADO");
@@ -140,7 +168,6 @@ public class FileSystemController {
         details.setPrefRowCount(5);
         details.setStyle("-fx-control-inner-background: #0d1117; -fx-text-fill: #00ff66; -fx-font-family: 'Consolas'; -fx-font-size: 11px;");
         details.setText(">>> Selecione um nó na árvore lateral para inspecionar os detalhes.");
-        VBox.setVgrow(details, Priority.ALWAYS);
 
         tree.getSelectionModel().selectedItemProperty().addListener((obs, old, item) -> {
             FsNode selected = item == null ? null : item.getValue();
@@ -148,7 +175,7 @@ public class FileSystemController {
             refreshDisk(selected);
         });
 
-        right.getChildren().addAll(diskTitle, summary, diskGrid, legend, new Separator(), detailTitle, details);
+        right.getChildren().addAll(diskTitle, summary, diskScroll, legend, new Separator(), detailTitle, details);
         main.getChildren().addAll(left, right);
         root.setCenter(main);
 
@@ -214,13 +241,14 @@ public class FileSystemController {
     }
 
     private void createFile() {
+        FsNode parent = selectedDirectory();
         Dialog<FileInput> d = new Dialog<>();
         d.setTitle("Criar Arquivo");
         d.setHeaderText("Alocar Arquivo (" + allocationStrategy.getValue() + ")");
         ButtonType create = new ButtonType("Alocar", ButtonBar.ButtonData.OK_DONE);
         d.getDialogPane().getButtonTypes().addAll(create, ButtonType.CANCEL);
 
-        TextField name = new TextField("documento.txt");
+        TextField name = new TextField(suggestFileName(parent));
         TextField size = new TextField("1500");
         GridPane form = new GridPane();
         form.setHgap(10);
@@ -241,12 +269,56 @@ public class FileSystemController {
         });
         d.showAndWait().ifPresent(input -> {
             try {
-                FsNode parent = selectedDirectory();
                 fs.createFile(parent, input.name, input.size, allocationStrategy.getValue());
                 refreshTree(parent);
                 refreshDisk();
                 status.setText(">>> Arquivo alocado com sucesso: " + input.name);
             } catch (Exception ex) {
+                error(ex.getMessage());
+            }
+        });
+    }
+
+    private String suggestFileName(FsNode directory) {
+        int suffix = 0;
+        while (true) {
+            String candidate = suffix == 0 ? "documento.txt" : "documento (" + suffix + ").txt";
+            boolean taken = directory.getChildren().stream()
+                    .anyMatch(child -> child.getName().equalsIgnoreCase(candidate));
+            if (!taken) {
+                return candidate;
+            }
+            suffix++;
+        }
+    }
+
+    private void resizeSelectedFile() {
+        TreeItem<FsNode> item = tree.getSelectionModel().getSelectedItem();
+        if (item == null || item.getValue().isDirectory()) {
+            error("Selecione um arquivo para alterar o tamanho.");
+            return;
+        }
+
+        FsNode file = item.getValue();
+        int previousSize = file.getSizeBytes();
+        TextInputDialog dialog = new TextInputDialog(String.valueOf(previousSize));
+        dialog.setTitle("Alterar tamanho do arquivo");
+        dialog.setHeaderText("Arquivo: " + file.getName());
+        dialog.setContentText("Novo tamanho (bytes):");
+        dialog.showAndWait().ifPresent(value -> {
+            try {
+                int newSize = Integer.parseInt(value.trim());
+                fs.resizeFile(file, newSize);
+                tree.refresh();
+                showDetails(file);
+                refreshDisk(file);
+                status.setText(previousSize == newSize
+                        ? ">>> O arquivo já tem " + newSize + " bytes."
+                        : ">>> Tamanho de " + file.getName() + " alterado de "
+                                + previousSize + " para " + newSize + " bytes.");
+            } catch (NumberFormatException ex) {
+                error("Informe um tamanho inteiro válido em bytes.");
+            } catch (IllegalArgumentException | IllegalStateException ex) {
                 error(ex.getMessage());
             }
         });
@@ -337,16 +409,14 @@ public class FileSystemController {
     private void refreshDisk(FsNode selected) {
         diskGrid.getChildren().clear();
         int blockSize = fs.getBlockSize();
-        int columns = 8;
 
         for (int i = 0; i < fs.getBlockCount(); i++) {
             boolean used = fs.isUsed(i);
             FileBlockInfo info = used ? getBlockInfo(fs.getRoot(), i, blockSize) : null;
 
             StackPane cell = new StackPane();
-            double w = 110;
-            double h = 80;
-            cell.setPrefSize(w, h);
+            cell.setMinSize(0, 0);
+            cell.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
             cell.setAlignment(Pos.CENTER_LEFT);
 
             if (used) {
@@ -358,10 +428,9 @@ public class FileSystemController {
                 cell.setStyle("-fx-background-color: #2d1a0e; -fx-border-color: #f97316; -fx-border-radius: 5; -fx-background-radius: 5;");
 
                 // Barra proporcional verde brilhante para o espaço útil preenchido
-                double ratio = (blockSize > 0) ? (double) usedSpace / blockSize : 1.0;
+                double ratio = (double) usedSpace / blockSize;
                 Region fill = new Region();
-                fill.setPrefSize(w * ratio, h);
-                fill.setMaxSize(w * ratio, h);
+                fill.maxWidthProperty().bind(Bindings.max(0, cell.widthProperty().subtract(2)).multiply(ratio));
                 fill.setStyle("-fx-background-color: #065f46; -fx-background-radius: 4 0 0 4;");
                 cell.getChildren().add(fill);
 
@@ -378,6 +447,8 @@ public class FileSystemController {
                 lblId.setTextFill(Color.web(idColor));
 
                 Label lblOwner = new Label(ownerName);
+                lblOwner.setMinWidth(0);
+                Tooltip.install(cell, new Tooltip(ownerName));
                 lblOwner.setFont(Font.font("Consolas", 10));
                 lblOwner.setTextFill(Color.web("#e2e8f0"));
 
@@ -406,7 +477,7 @@ public class FileSystemController {
                 cell.getChildren().add(text);
             }
 
-            diskGrid.add(cell, i % columns, i / columns);
+            diskGrid.add(cell, i % DISK_COLUMNS, i / DISK_COLUMNS);
         }
 
         summary.setText(String.format("USER: %s  |  OCUPADOS: %d/%d  |  LIVRES: %d  |  ARQUIVOS: %d  |  PASTAS: %d",

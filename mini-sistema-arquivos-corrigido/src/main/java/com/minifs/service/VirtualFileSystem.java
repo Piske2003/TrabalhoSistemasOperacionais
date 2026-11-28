@@ -96,8 +96,9 @@ public final class VirtualFileSystem {
     public void assignPermissions(FsNode file, User user, Set<Permission> permissions) {
         if (file == null || file.isDirectory()) throw new IllegalArgumentException("Selecione um arquivo válido.");
         if (!currentUser.equals(file.getOwner())) throw new IllegalStateException("Apenas o criador pode alterar as permissões.");
-        if (user == null || findUser(user.username()) == null) throw new IllegalArgumentException("Usuário não cadastrado.");
-        file.setPermissions(user, permissions);
+        User registeredUser = user == null ? null : findUser(user.username());
+        if (registeredUser == null) throw new IllegalArgumentException("Usuário não cadastrado.");
+        file.setPermissions(registeredUser, permissions);
     }
 
     public void resizeFile(FsNode file, int newSizeBytes) {
