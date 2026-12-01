@@ -109,6 +109,36 @@ public final class VirtualFileSystem {
         }
         if (file.getSizeBytes() == newSizeBytes) return;
 
+        // O espaço é reservado em blocos inteiros: se o novo tamanho ocupa a mesma
+        // quantidade de blocos, os dados permanecem nos mesmos endereços físicos.
+        int newBlockCount = (int) dataBlocksFor(newSizeBytes);
+        if (newBlockCount == file.getBlocks().size()) {
+            file.setSizeBytes(newSizeBytes);
+            return;
+        }
+
+        // Redução contígua: mantém o início do arquivo e libera apenas os blocos finais.
+        if (file.getAllocationStrategy() == AllocationStrategy.CONTIGUOUS && newBlockCount < file.getBlocks().size()) {
+            List<Integer> blocks = new ArrayList<>(file.getBlocks());
+            for (int block : blocks.subList(newBlockCount, blocks.size())) bitmap[block] = false;
+            file.replaceBlocks(blocks.subList(0, newBlockCount));
+            file.setSizeBytes(newSizeBytes);
+            return;
+        }
+
+        // Aumento contíguo: se os blocos logo após o fim do arquivo estiverem livres,
+        // cresce no lugar; caso contrário, cai na realocação completa abaixo.
+        if (file.getAllocationStrategy() == AllocationStrategy.CONTIGUOUS && canGrowInPlace(file, newBlockCount)) {
+            List<Integer> blocks = file.getBlocks();
+            int start = blocks.get(0);
+            for (int block = start + blocks.size(); block < start + newBlockCount; block++) {
+                bitmap[block] = true;
+                file.addBlock(block);
+            }
+            file.setSizeBytes(newSizeBytes);
+            return;
+        }
+
         boolean[] previousBitmap = bitmap.clone();
         List<Integer> previousBlocks = new ArrayList<>(file.getBlocks());
         Integer previousIndexBlock = file.getIndexBlock();
@@ -206,6 +236,21 @@ public final class VirtualFileSystem {
         if (file.getIndexBlock() != null) bitmap[file.getIndexBlock()] = false;
         file.clearBlocks();
         file.setIndexBlock(null);
+    }
+
+    private boolean canGrowInPlace(FsNode file, int newBlockCount) {
+        List<Integer> blocks = file.getBlocks();
+        if (blocks.isEmpty() || newBlockCount <= blocks.size()) return false;
+        int start = blocks.get(0);
+        if ((long) start + newBlockCount > bitmap.length) return false;
+        for (int block = start + blocks.size(); block < start + newBlockCount; block++) {
+            if (bitmap[block]) return false;
+        }
+        return true;
+    }
+
+    private long dataBlocksFor(int sizeBytes) {
+        return sizeBytes == 0 ? 0 : ((long) sizeBytes + blockSize - 1) / blockSize;
     }
 
     private void allocateBlocks(FsNode file, int sizeBytes, AllocationStrategy strategy) {

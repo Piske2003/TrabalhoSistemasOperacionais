@@ -193,6 +193,79 @@ class VirtualFileSystemTest {
         assertEquals(2, fs.getUsedBlocks());
     }
 
+    @Test void contiguousResizeWithinSameBlockCountKeepsPhysicalAddresses() {
+        VirtualFileSystem fs = new VirtualFileSystem(8, 1024);
+        FsNode first = fs.createFile(fs.getRoot(), "a.bin", 1024, AllocationStrategy.CONTIGUOUS);
+        FsNode file = fs.createFile(fs.getRoot(), "b.bin", 2500, AllocationStrategy.CONTIGUOUS);
+        fs.delete(first); // deixa o bloco 0 livre antes do arquivo
+        assertEquals(List.of(1, 2, 3), file.getBlocks());
+
+        fs.resizeFile(file, 2049); // redução, ainda 3 blocos
+        assertEquals(2049, file.getSizeBytes());
+        assertEquals(List.of(1, 2, 3), file.getBlocks());
+
+        fs.resizeFile(file, 3072); // aumento, ainda 3 blocos
+        assertEquals(3072, file.getSizeBytes());
+        assertEquals(List.of(1, 2, 3), file.getBlocks());
+        assertEquals(3, fs.getUsedBlocks());
+    }
+
+    @Test void contiguousShrinkKeepsStartAndReleasesTail() {
+        VirtualFileSystem fs = new VirtualFileSystem(8, 1024);
+        FsNode first = fs.createFile(fs.getRoot(), "a.bin", 1024, AllocationStrategy.CONTIGUOUS);
+        FsNode file = fs.createFile(fs.getRoot(), "b.bin", 4000, AllocationStrategy.CONTIGUOUS);
+        fs.delete(first); // deixa o bloco 0 livre antes do arquivo
+        assertEquals(List.of(1, 2, 3, 4), file.getBlocks());
+
+        fs.resizeFile(file, 1500); // 4 -> 2 blocos
+        assertEquals(1500, file.getSizeBytes());
+        assertEquals(List.of(1, 2), file.getBlocks());
+        assertTrue(fs.isUsed(1) && fs.isUsed(2));
+        assertFalse(fs.isUsed(3) || fs.isUsed(4));
+        assertEquals(2, fs.getUsedBlocks());
+
+        fs.resizeFile(file, 0); // 2 -> 0 blocos
+        assertEquals(List.of(), file.getBlocks());
+        assertEquals(0, fs.getUsedBlocks());
+    }
+
+    @Test void contiguousGrowthExtendsInPlaceWhenFollowingBlocksAreFree() {
+        VirtualFileSystem fs = new VirtualFileSystem(8, 1024);
+        FsNode first = fs.createFile(fs.getRoot(), "a.bin", 1024, AllocationStrategy.CONTIGUOUS);
+        FsNode file = fs.createFile(fs.getRoot(), "b.bin", 1500, AllocationStrategy.CONTIGUOUS);
+        fs.delete(first); // deixa o bloco 0 livre antes do arquivo
+        assertEquals(List.of(1, 2), file.getBlocks());
+
+        fs.resizeFile(file, 4000); // 2 -> 4 blocos, cresce no lugar
+        assertEquals(4000, file.getSizeBytes());
+        assertEquals(List.of(1, 2, 3, 4), file.getBlocks());
+        assertEquals(4, fs.getUsedBlocks());
+    }
+
+    @Test void contiguousGrowthRelocatesWhenFollowingBlockIsTaken() {
+        VirtualFileSystem fs = new VirtualFileSystem(8, 1024);
+        FsNode file = fs.createFile(fs.getRoot(), "a.bin", 1024, AllocationStrategy.CONTIGUOUS);
+        fs.createFile(fs.getRoot(), "b.bin", 1024, AllocationStrategy.CONTIGUOUS); // ocupa o bloco 1
+        assertEquals(List.of(0), file.getBlocks());
+
+        fs.resizeFile(file, 2048); // 1 -> 2 blocos, bloco 1 ocupado: realoca
+        assertEquals(List.of(2, 3), file.getBlocks());
+        assertFalse(fs.isUsed(0));
+        assertEquals(3, fs.getUsedBlocks());
+    }
+
+    @Test void contiguousGrowthRelocatesAtEndOfDisk() {
+        VirtualFileSystem fs = new VirtualFileSystem(4, 1024);
+        FsNode filler = fs.createFile(fs.getRoot(), "a.bin", 3072, AllocationStrategy.CONTIGUOUS);
+        FsNode file = fs.createFile(fs.getRoot(), "b.bin", 1024, AllocationStrategy.CONTIGUOUS);
+        fs.delete(filler);
+        assertEquals(List.of(3), file.getBlocks());
+
+        fs.resizeFile(file, 2048); // não há bloco 4: realoca para o início
+        assertEquals(List.of(0, 1), file.getBlocks());
+        assertEquals(2, fs.getUsedBlocks());
+    }
+
     @Test void failedResizePreservesOriginalSizeAndAllocation() {
         VirtualFileSystem fs = new VirtualFileSystem(3, 1024);
         FsNode file = fs.createFile(fs.getRoot(), "data.bin", 1024);
