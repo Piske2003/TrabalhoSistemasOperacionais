@@ -1,7 +1,8 @@
-C:\Users\fabio\OneDrive\Documents\GitHub\TrabalhoSistemasOperacionais\mini-sistema-arquivos-corrigido\src\main\java\com\minifs\controller\FileSystemController.java
-C:\Users\fabio\OneDrive\Documents\GitHub\TrabalhoSistemasOperacionais\mini-sistema-arquivos-corrigido\src\main\java\com\minifs\MainApp.java
-C:\Users\fabio\OneDrive\Documents\GitHub\TrabalhoSistemasOperacionais\mini-sistema-arquivos-corrigido\src\main\java\com\minifs\model\AllocationStrategy.java
-C:\Users\fabio\OneDrive\Documents\GitHub\TrabalhoSistemasOperacionais\mini-sistema-arquivos-corrigido\src\main\java\com\minifs\model\FsNode.java
-C:\Users\fabio\OneDrive\Documents\GitHub\TrabalhoSistemasOperacionais\mini-sistema-arquivos-corrigido\src\main\java\com\minifs\model\Permission.java
-C:\Users\fabio\OneDrive\Documents\GitHub\TrabalhoSistemasOperacionais\mini-sistema-arquivos-corrigido\src\main\java\com\minifs\model\User.java
-C:\Users\fabio\OneDrive\Documents\GitHub\TrabalhoSistemasOperacionais\mini-sistema-arquivos-corrigido\src\main\java\com\minifs\service\VirtualFileSystem.java
+c:\Users\fabio\OneDrive\Documents\GitHub\TrabalhoSistemasOperacionais\mini-sistema-arquivos-corrigido\src\main\java\com\minifs\CenariosAlocacao.java
+c:\Users\fabio\OneDrive\Documents\GitHub\TrabalhoSistemasOperacionais\mini-sistema-arquivos-corrigido\src\main\java\com\minifs\controller\FileSystemController.java
+c:\Users\fabio\OneDrive\Documents\GitHub\TrabalhoSistemasOperacionais\mini-sistema-arquivos-corrigido\src\main\java\com\minifs\MainApp.java
+c:\Users\fabio\OneDrive\Documents\GitHub\TrabalhoSistemasOperacionais\mini-sistema-arquivos-corrigido\src\main\java\com\minifs\model\AllocationStrategy.java
+c:\Users\fabio\OneDrive\Documents\GitHub\TrabalhoSistemasOperacionais\mini-sistema-arquivos-corrigido\src\main\java\com\minifs\model\FsNode.java
+c:\Users\fabio\OneDrive\Documents\GitHub\TrabalhoSistemasOperacionais\mini-sistema-arquivos-corrigido\src\main\java\com\minifs\model\Permission.java
+c:\Users\fabio\OneDrive\Documents\GitHub\TrabalhoSistemasOperacionais\mini-sistema-arquivos-corrigido\src\main\java\com\minifs\model\User.java
+c:\Users\fabio\OneDrive\Documents\GitHub\TrabalhoSistemasOperacionais\mini-sistema-arquivos-corrigido\src\main\java\com\minifs\service\VirtualFileSystem.java

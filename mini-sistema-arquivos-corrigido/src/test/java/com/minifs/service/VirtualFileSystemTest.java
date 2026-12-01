@@ -266,6 +266,64 @@ class VirtualFileSystemTest {
         assertEquals(2, fs.getUsedBlocks());
     }
 
+    @Test void indexedShrinkKeepsIndexAndLeadingBlocks() {
+        VirtualFileSystem fs = new VirtualFileSystem(8, 1024);
+        FsNode filler = fs.createFile(fs.getRoot(), "a.bin", 1024);
+        FsNode file = fs.createFile(fs.getRoot(), "b.bin", 3500, AllocationStrategy.INDEXED);
+        fs.delete(filler); // deixa o bloco 0 livre antes do arquivo
+        assertEquals(1, file.getIndexBlock());
+        assertEquals(List.of(2, 3, 4, 5), file.getBlocks());
+
+        fs.resizeFile(file, 1500); // 4 -> 2 blocos de dados
+        assertEquals(1, file.getIndexBlock());
+        assertEquals(List.of(2, 3), file.getBlocks());
+        assertFalse(fs.isUsed(4) || fs.isUsed(5));
+        assertEquals(3, fs.getUsedBlocks());
+    }
+
+    @Test void indexedGrowthKeepsExistingBlocksAndAddsFreeOnes() {
+        VirtualFileSystem fs = new VirtualFileSystem(8, 1024);
+        FsNode filler = fs.createFile(fs.getRoot(), "a.bin", 1024);
+        FsNode file = fs.createFile(fs.getRoot(), "b.bin", 1024, AllocationStrategy.INDEXED);
+        fs.createFile(fs.getRoot(), "c.bin", 1024); // ocupa o bloco 3
+        fs.delete(filler); // deixa o bloco 0 livre
+        assertEquals(1, file.getIndexBlock());
+        assertEquals(List.of(2), file.getBlocks());
+
+        fs.resizeFile(file, 3000); // 1 -> 3 blocos de dados
+        assertEquals(1, file.getIndexBlock());
+        assertEquals(List.of(2, 0, 4), file.getBlocks());
+        assertEquals(5, fs.getUsedBlocks());
+    }
+
+    @Test void failedIndexedGrowthPreservesAllocation() {
+        VirtualFileSystem fs = new VirtualFileSystem(4, 1024);
+        FsNode file = fs.createFile(fs.getRoot(), "a.bin", 1024, AllocationStrategy.INDEXED);
+
+        assertThrows(IllegalStateException.class, () -> fs.resizeFile(file, 4096));
+        assertEquals(1024, file.getSizeBytes());
+        assertEquals(0, file.getIndexBlock());
+        assertEquals(List.of(1), file.getBlocks());
+        assertEquals(2, fs.getUsedBlocks());
+    }
+
+    @Test void defragmentationLeavesIndexedFilesInPlace() {
+        VirtualFileSystem fs = new VirtualFileSystem(8, 1024);
+        FsNode filler = fs.createFile(fs.getRoot(), "a.bin", 1024);                          // [0]
+        FsNode indexed = fs.createFile(fs.getRoot(), "i.bin", 1024, AllocationStrategy.INDEXED); // índice 1, [2]
+        FsNode linked = fs.createFile(fs.getRoot(), "l.bin", 2048);                           // [3, 4]
+        FsNode contiguous = fs.createFile(fs.getRoot(), "c.bin", 1024, AllocationStrategy.CONTIGUOUS); // [5]
+        fs.delete(filler);
+
+        assertEquals(1, fs.defragment());
+        assertEquals(1, indexed.getIndexBlock());
+        assertEquals(List.of(2), indexed.getBlocks());
+        assertEquals(List.of(0), contiguous.getBlocks());
+        assertEquals(List.of(3, 4), linked.getBlocks());
+        assertFalse(fs.isUsed(5));
+        assertEquals(5, fs.getUsedBlocks());
+    }
+
     @Test void failedResizePreservesOriginalSizeAndAllocation() {
         VirtualFileSystem fs = new VirtualFileSystem(3, 1024);
         FsNode file = fs.createFile(fs.getRoot(), "data.bin", 1024);

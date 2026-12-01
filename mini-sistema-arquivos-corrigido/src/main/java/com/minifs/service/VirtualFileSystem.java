@@ -8,6 +8,7 @@ import com.minifs.model.User;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
@@ -117,8 +118,12 @@ public final class VirtualFileSystem {
             return;
         }
 
-        // Redução contígua: mantém o início do arquivo e libera apenas os blocos finais.
-        if (file.getAllocationStrategy() == AllocationStrategy.CONTIGUOUS && newBlockCount < file.getBlocks().size()) {
+        AllocationStrategy strategy = file.getAllocationStrategy();
+
+        // Redução contígua ou indexada: mantém os blocos iniciais (e o bloco de índice)
+        // e libera apenas os blocos finais.
+        if ((strategy == AllocationStrategy.CONTIGUOUS || strategy == AllocationStrategy.INDEXED)
+                && newBlockCount < file.getBlocks().size()) {
             List<Integer> blocks = new ArrayList<>(file.getBlocks());
             for (int block : blocks.subList(newBlockCount, blocks.size())) bitmap[block] = false;
             file.replaceBlocks(blocks.subList(0, newBlockCount));
@@ -128,13 +133,23 @@ public final class VirtualFileSystem {
 
         // Aumento contíguo: se os blocos logo após o fim do arquivo estiverem livres,
         // cresce no lugar; caso contrário, cai na realocação completa abaixo.
-        if (file.getAllocationStrategy() == AllocationStrategy.CONTIGUOUS && canGrowInPlace(file, newBlockCount)) {
+        if (strategy == AllocationStrategy.CONTIGUOUS && canGrowInPlace(file, newBlockCount)) {
             List<Integer> blocks = file.getBlocks();
             int start = blocks.get(0);
             for (int block = start + blocks.size(); block < start + newBlockCount; block++) {
                 bitmap[block] = true;
                 file.addBlock(block);
             }
+            file.setSizeBytes(newSizeBytes);
+            return;
+        }
+
+        // Aumento indexado: o bloco de índice aponta para qualquer bloco do disco, então
+        // os blocos atuais permanecem onde estão e apenas os novos são acrescentados.
+        if (strategy == AllocationStrategy.INDEXED) {
+            List<Integer> extra = findFreeBlocks(newBlockCount - file.getBlocks().size());
+            if (extra == null) throw new IllegalStateException("Não há blocos livres suficientes.");
+            for (int block : extra) { bitmap[block] = true; file.addBlock(block); }
             file.setSizeBytes(newSizeBytes);
             return;
         }
@@ -166,16 +181,46 @@ public final class VirtualFileSystem {
         List<FsNode> files = new ArrayList<>();
         collectFiles(root, files);
         boolean[] compacted = new boolean[bitmap.length];
-        int next = 0, moved = 0;
+        int moved = 0;
+
+        // Arquivos indexados dispensam desfragmentação: o índice localiza os blocos
+        // em qualquer posição, então eles permanecem onde estão.
         for (FsNode file : files) {
-            if (file.getIndexBlock() != null) {
-                if (file.getIndexBlock() != next) moved++;
-                file.setIndexBlock(next); compacted[next++] = true;
+            if (file.getAllocationStrategy() != AllocationStrategy.INDEXED) continue;
+            if (file.getIndexBlock() != null) compacted[file.getIndexBlock()] = true;
+            for (int block : file.getBlocks()) compacted[block] = true;
+        }
+
+        // Contíguos em ordem de posição: cada um vai para a primeira sequência livre.
+        // A posição original sempre continua livre, então ele nunca se afasta do início.
+        List<FsNode> contiguous = new ArrayList<>();
+        for (FsNode file : files) {
+            if (file.getAllocationStrategy() == AllocationStrategy.CONTIGUOUS && !file.getBlocks().isEmpty()) contiguous.add(file);
+        }
+        contiguous.sort(Comparator.comparingInt(file -> file.getBlocks().get(0)));
+        for (FsNode file : contiguous) {
+            List<Integer> blocks = findContiguousBlocks(compacted, file.getBlocks().size());
+            for (int i = 0; i < blocks.size(); i++) {
+                if (!file.getBlocks().get(i).equals(blocks.get(i))) moved++;
+                compacted[blocks.get(i)] = true;
             }
-            List<Integer> blocks = new ArrayList<>();
-            for (int old : file.getBlocks()) { if (old != next) moved++; blocks.add(next); compacted[next++] = true; }
             file.replaceBlocks(blocks);
         }
+
+        // Encadeados preenchem os blocos livres restantes a partir do início.
+        int next = 0;
+        for (FsNode file : files) {
+            if (file.getAllocationStrategy() != AllocationStrategy.LINKED) continue;
+            List<Integer> blocks = new ArrayList<>();
+            for (int old : file.getBlocks()) {
+                while (compacted[next]) next++;
+                if (old != next) moved++;
+                blocks.add(next);
+                compacted[next++] = true;
+            }
+            file.replaceBlocks(blocks);
+        }
+
         System.arraycopy(compacted, 0, bitmap, 0, bitmap.length);
         return moved;
     }
@@ -209,10 +254,13 @@ public final class VirtualFileSystem {
         return result.size() == count ? result : null;
     }
     private List<Integer> findContiguousBlocks(int count) {
+        return findContiguousBlocks(bitmap, count);
+    }
+    private static List<Integer> findContiguousBlocks(boolean[] map, int count) {
         if (count == 0) return new ArrayList<>();
         int run = 0;
-        for (int i = 0; i < bitmap.length; i++) {
-            run = bitmap[i] ? 0 : run + 1;
+        for (int i = 0; i < map.length; i++) {
+            run = map[i] ? 0 : run + 1;
             if (run == count) { List<Integer> result = new ArrayList<>(); for (int b = i - count + 1; b <= i; b++) result.add(b); return result; }
         }
         return null;

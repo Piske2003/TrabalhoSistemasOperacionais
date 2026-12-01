@@ -12,6 +12,20 @@
                 "cwd": "${workspaceFolder}\\mini-sistema-arquivos-corrigido"
             },
             "problemMatcher": []
+        },
+        {
+            "label": "Executar cenários de alocação (terminal)",
+            "type": "shell",
+            "command": "mvn",
+            "args": [
+                "-q",
+                "compile",
+                "exec:java"
+            ],
+            "options": {
+                "cwd": "${workspaceFolder}\\mini-sistema-arquivos-corrigido"
+            },
+            "problemMatcher": []
         }
     ]
 }

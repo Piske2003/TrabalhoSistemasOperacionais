@@ -39,13 +39,53 @@ o objetivo `javafx:run` pelo painel Maven. No VS Code, abra a raiz do
 repositório e selecione **Terminal > Run Task... > Executar Mini Sistema de
 Arquivos (JavaFX)**.
 
+## Cenários de alocação
+
+Além da interface, o projeto tem um cenário de demonstração para cada estratégia
+de alocação, executado no terminal. Cada cenário cria, exclui, redimensiona e
+desfragmenta arquivos em um disco de 16 blocos e mostra o mapa do disco após
+cada passo.
+
+| Cenário | O que mostra |
+|---|---|
+| Contígua | Redução mantendo o início, crescimento no lugar, realocação quando o bloco seguinte está ocupado, fragmentação externa impedindo uma criação e a desfragmentação resolvendo o problema. |
+| Indexada | Bloco de índice (`*` no mapa), dados espalhados pelo disco, aumento e redução sem realocar e desfragmentação sem mover nenhum bloco. |
+| Encadeada | Cadeia de blocos pulando blocos ocupados, redimensionamento e desfragmentação deixando cada cadeia em blocos consecutivos. |
+
+**No Windows**, dê dois cliques em `cenarios.bat` e escolha o cenário no menu.
+Também é possível passar o cenário direto pelo terminal:
+
+```sh
+cenarios.bat contigua
+cenarios.bat indexada
+cenarios.bat encadeada
+cenarios.bat todos
+```
+
+**Manualmente**, na pasta que contém o `pom.xml`, execute
+`mvn -q compile exec:java` (menu) ou
+`mvn -q compile exec:java "-Dexec.args=todos"`. No VS Code, use
+**Terminal > Run Task... > Executar cenários de alocação (terminal)**.
+
+Exemplo do mapa exibido (alocação indexada):
+
+```
+   Bloco  00  01  02  03  04  05  06  07  08  09  10  11  12  13  14  15
+   Disco [B ][B ][D*][B*][B ][C*][C ][D ][D ][D ][D ][D ][  ][  ][  ][  ]
+     B = b.bin   2100 B   índice 3 -> [4, 0, 1]              folga 972 B
+     C = c.bin   1000 B   índice 5 -> [6]                    folga 24 B
+     D = d.bin   5000 B   índice 2 -> [7, 8, 9, 10, 11]      folga 120 B
+     Livres: 4/16   (* = bloco de índice)
+```
+
 ## Como funciona
 
 - Árvore virtual de diretórios e arquivos.
 - Criação de pastas e arquivos com tamanho em bytes.
 - Sugestão automática de nomes disponíveis na pasta, como `documento.txt` e
   `documento (1).txt`.
-- Alteração do tamanho de arquivos com permissão de escrita e realocação dos blocos.
+- Alteração do tamanho de arquivos com permissão de escrita (veja
+  [Alteração de tamanho](#alteração-de-tamanho)).
 - Disco virtual com 64 blocos de 1 KiB e bitmap de ocupação.
 - Escolha da estratégia de alocação na tela inicial: encadeada, contígua ou indexada.
 - Ao trocar a estratégia, o disco virtual é reiniciado, removendo pastas, arquivos e usuários.
@@ -53,13 +93,41 @@ Arquivos (JavaFX)**.
 - Alocação contígua em sequência de blocos livres e alocação indexada com um bloco reservado para o índice.
 - Exibição de caminho, tamanho e blocos alocados.
 - Exclusão de arquivos/pastas, liberando recursivamente os blocos.
-- Desfragmentação dos blocos ocupados, mantendo a ordem dos arquivos.
+- Desfragmentação dos blocos ocupados (veja [Desfragmentação](#desfragmentação)).
 - Contadores de blocos livres/ocupados, arquivos e diretórios.
 - Testes unitários do serviço de sistema de arquivos.
 - Usuários identificados somente por nome e permissões de leitura, escrita e execução por arquivo.
 - Permissão de exclusão por arquivo; somente usuários com essa permissão podem apagar arquivos.
 - Representação visual interativa do Slack Space (fragmentação interna) proporcional em cada bloco alocado.
 - Mapeamento detalhado dos blocos de dados úteis versus espaço desperdiçado de folga no último bloco do arquivo.
+
+## Alteração de tamanho
+
+O espaço em disco é reservado em blocos inteiros. Se o novo tamanho do arquivo,
+seja maior ou menor, couber na mesma quantidade de blocos que ele já ocupa, os
+dados permanecem exatamente nos mesmos endereços físicos, em qualquer estratégia.
+
+Quando a quantidade de blocos muda:
+
+| Estratégia | Redução | Aumento |
+|---|---|---|
+| Contígua | Mantém o início e libera somente os blocos finais. | Cresce no lugar se os blocos logo após o fim estiverem livres; caso contrário, realoca o arquivo inteiro na primeira sequência livre suficiente. |
+| Indexada | Mantém o bloco de índice e os primeiros blocos de dados e libera somente os finais. | Mantém os blocos atuais e acrescenta blocos livres em qualquer posição, já que o índice aponta para cada um. Nunca realoca. |
+| Encadeada | Realoca o arquivo nos primeiros blocos livres do disco. | Realoca o arquivo nos primeiros blocos livres do disco. |
+
+Se não houver espaço suficiente, a operação é cancelada e o arquivo mantém o
+tamanho e os blocos que tinha.
+
+## Desfragmentação
+
+- **Indexada:** os arquivos não são movidos, pois o bloco de índice localiza os
+  dados em qualquer posição. Por isso o botão não aparece quando essa estratégia
+  está selecionada.
+- **Contígua:** cada arquivo, em ordem de posição no disco, vai para a primeira
+  sequência livre que o comporte. Ele pode se aproximar do início do disco, mas
+  nunca se afasta dele nem é dividido.
+- **Encadeada:** os arquivos ocupam os blocos livres restantes a partir do início
+  do disco e podem ficar intercalados com os blocos de arquivos indexados.
 
 ## Limitações didáticas
 O conteúdo dos arquivos não é armazenado: o tamanho informado serve para calcular os blocos necessários. Os dados existem somente enquanto a aplicação está aberta. A estratégia de alocação é uma simulação simples de alocação por blocos, não uma implementação de um sistema operacional real.
