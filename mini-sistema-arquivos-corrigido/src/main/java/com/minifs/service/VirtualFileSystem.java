@@ -120,10 +120,9 @@ public final class VirtualFileSystem {
 
         AllocationStrategy strategy = file.getAllocationStrategy();
 
-        // Redução contígua ou indexada: mantém os blocos iniciais (e o bloco de índice)
+        // Redução (qualquer estratégia): mantém os blocos iniciais (e o bloco de índice)
         // e libera apenas os blocos finais.
-        if ((strategy == AllocationStrategy.CONTIGUOUS || strategy == AllocationStrategy.INDEXED)
-                && newBlockCount < file.getBlocks().size()) {
+        if (newBlockCount < file.getBlocks().size()) {
             List<Integer> blocks = new ArrayList<>(file.getBlocks());
             for (int block : blocks.subList(newBlockCount, blocks.size())) bitmap[block] = false;
             file.replaceBlocks(blocks.subList(0, newBlockCount));
@@ -144,9 +143,10 @@ public final class VirtualFileSystem {
             return;
         }
 
-        // Aumento indexado: o bloco de índice aponta para qualquer bloco do disco, então
-        // os blocos atuais permanecem onde estão e apenas os novos são acrescentados.
-        if (strategy == AllocationStrategy.INDEXED) {
+        // Aumento indexado ou encadeado: o índice (ou o ponteiro do último bloco) pode
+        // apontar para qualquer bloco do disco, então os blocos atuais permanecem onde
+        // estão e apenas os novos são acrescentados.
+        if (strategy == AllocationStrategy.INDEXED || strategy == AllocationStrategy.LINKED) {
             List<Integer> extra = findFreeBlocks(newBlockCount - file.getBlocks().size());
             if (extra == null) throw new IllegalStateException("Não há blocos livres suficientes.");
             for (int block : extra) { bitmap[block] = true; file.addBlock(block); }
@@ -154,6 +154,7 @@ public final class VirtualFileSystem {
             return;
         }
 
+        // Só chega aqui o aumento contíguo sem espaço logo após o fim: realoca o arquivo inteiro.
         boolean[] previousBitmap = bitmap.clone();
         List<Integer> previousBlocks = new ArrayList<>(file.getBlocks());
         Integer previousIndexBlock = file.getIndexBlock();

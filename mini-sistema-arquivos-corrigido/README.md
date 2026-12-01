@@ -41,33 +41,36 @@ Arquivos (JavaFX)**.
 
 ## Cenários de alocação
 
-Além da interface, o projeto tem um cenário de demonstração para cada estratégia
-de alocação, executado no terminal. Cada cenário cria, exclui, redimensiona e
-desfragmenta arquivos em um disco de 16 blocos e mostra o mapa do disco após
-cada passo.
+Além da interface principal, o projeto tem uma janela com um cenário de
+demonstração para cada estratégia de alocação. Cada cenário cria, exclui,
+redimensiona e desfragmenta arquivos em um disco de 16 blocos, um passo por vez.
 
 | Cenário | O que mostra |
 |---|---|
 | Contígua | Redução mantendo o início, crescimento no lugar, realocação quando o bloco seguinte está ocupado, fragmentação externa impedindo uma criação e a desfragmentação resolvendo o problema. |
 | Indexada | Bloco de índice (`*` no mapa), dados espalhados pelo disco, aumento e redução sem realocar e desfragmentação sem mover nenhum bloco. |
-| Encadeada | Cadeia de blocos pulando blocos ocupados, redimensionamento e desfragmentação deixando cada cadeia em blocos consecutivos. |
+| Encadeada | Cadeia de blocos pulando blocos ocupados, aumento e redução sem realocar e desfragmentação deixando cada cadeia em blocos consecutivos. |
 
-**No Windows**, dê dois cliques em `cenarios.bat` e escolha o cenário no menu.
-Também é possível passar o cenário direto pelo terminal:
+**No Windows**, dê dois cliques em `cenarios.bat`. A janela abre no cenário
+contíguo.
 
-```sh
-cenarios.bat contigua
-cenarios.bat indexada
-cenarios.bat encadeada
-cenarios.bat todos
-```
+- Os botões **CONTÍGUA**, **INDEXADA** e **ENCADEADA**, no topo, trocam o cenário.
+- **ANTERIOR**, **PRÓXIMO** e **REINICIAR** navegam pelos passos. As setas
+  ← e → do teclado também funcionam, e os pontos no canto inferior esquerdo
+  levam direto a um passo.
+- Cada arquivo tem uma cor. Blocos de índice aparecem com borda tracejada e `*`.
+  A borda amarela marca os blocos que mudaram em relação ao passo anterior.
+- Abaixo do disco ficam os arquivos (tamanho, folga e blocos) e o que aconteceu
+  no passo, como o resultado de um redimensionamento ou uma operação recusada.
 
 **Manualmente**, na pasta que contém o `pom.xml`, execute
-`mvn -q compile exec:java` (menu) ou
-`mvn -q compile exec:java "-Dexec.args=todos"`. No VS Code, use
-**Terminal > Run Task... > Executar cenários de alocação (terminal)**.
+`mvn javafx:run@cenarios`. No VS Code, use
+**Terminal > Run Task... > Executar cenários de alocação (janela)**.
 
-Exemplo do mapa exibido (alocação indexada):
+**Versão de terminal.** Os mesmos cenários podem ser impressos no terminal com
+`mvn -q compile exec:java` (abre um menu) ou
+`mvn -q compile exec:java "-Dexec.args=todos"` (também aceita `contigua`,
+`indexada` ou `encadeada`). Exemplo do mapa impresso (alocação indexada):
 
 ```
    Bloco  00  01  02  03  04  05  06  07  08  09  10  11  12  13  14  15
@@ -113,7 +116,7 @@ Quando a quantidade de blocos muda:
 |---|---|---|
 | Contígua | Mantém o início e libera somente os blocos finais. | Cresce no lugar se os blocos logo após o fim estiverem livres; caso contrário, realoca o arquivo inteiro na primeira sequência livre suficiente. |
 | Indexada | Mantém o bloco de índice e os primeiros blocos de dados e libera somente os finais. | Mantém os blocos atuais e acrescenta blocos livres em qualquer posição, já que o índice aponta para cada um. Nunca realoca. |
-| Encadeada | Realoca o arquivo nos primeiros blocos livres do disco. | Realoca o arquivo nos primeiros blocos livres do disco. |
+| Encadeada | Mantém os primeiros blocos da cadeia e libera somente os finais. | Mantém os blocos atuais e acrescenta blocos livres em qualquer posição ao fim da cadeia. Nunca realoca. |
 
 Se não houver espaço suficiente, a operação é cancelada e o arquivo mantém o
 tamanho e os blocos que tinha.

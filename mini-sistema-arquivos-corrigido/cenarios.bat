@@ -16,9 +16,9 @@ if errorlevel 1 (
   pause
   exit /b 1
 )
-echo Compilando o codigo atual...
-rem Argumentos opcionais: contigua, indexada, encadeada ou todos. Sem argumentos, abre o menu.
-call mvn -q -f "%~dp0pom.xml" compile exec:java "-Dexec.args=%*"
+echo Compilando o codigo atual e abrindo a janela dos cenarios...
+echo.
+call mvn -f "%~dp0pom.xml" javafx:run@cenarios
 set "MINIFS_EXIT_CODE=%ERRORLEVEL%"
 if not "%MINIFS_EXIT_CODE%"=="0" (
   echo.

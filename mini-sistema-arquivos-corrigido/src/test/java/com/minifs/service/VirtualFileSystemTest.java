@@ -324,6 +324,32 @@ class VirtualFileSystemTest {
         assertEquals(5, fs.getUsedBlocks());
     }
 
+    @Test void linkedShrinkKeepsLeadingBlocks() {
+        VirtualFileSystem fs = new VirtualFileSystem(8, 1024);
+        FsNode filler = fs.createFile(fs.getRoot(), "a.bin", 1024);
+        FsNode file = fs.createFile(fs.getRoot(), "b.bin", 4000);
+        fs.delete(filler); // deixa o bloco 0 livre antes do arquivo
+        assertEquals(List.of(1, 2, 3, 4), file.getBlocks());
+
+        fs.resizeFile(file, 1500); // 4 -> 2 blocos
+        assertEquals(List.of(1, 2), file.getBlocks());
+        assertFalse(fs.isUsed(0) || fs.isUsed(3) || fs.isUsed(4));
+        assertEquals(2, fs.getUsedBlocks());
+    }
+
+    @Test void linkedGrowthKeepsExistingBlocksAndAppendsFreeOnes() {
+        VirtualFileSystem fs = new VirtualFileSystem(8, 1024);
+        FsNode filler = fs.createFile(fs.getRoot(), "a.bin", 1024);
+        FsNode file = fs.createFile(fs.getRoot(), "b.bin", 1024);
+        fs.createFile(fs.getRoot(), "c.bin", 1024); // ocupa o bloco 2
+        fs.delete(filler); // deixa o bloco 0 livre
+        assertEquals(List.of(1), file.getBlocks());
+
+        fs.resizeFile(file, 3000); // 1 -> 3 blocos: cadeia 1 -> 0 -> 3
+        assertEquals(List.of(1, 0, 3), file.getBlocks());
+        assertEquals(4, fs.getUsedBlocks());
+    }
+
     @Test void failedResizePreservesOriginalSizeAndAllocation() {
         VirtualFileSystem fs = new VirtualFileSystem(3, 1024);
         FsNode file = fs.createFile(fs.getRoot(), "data.bin", 1024);

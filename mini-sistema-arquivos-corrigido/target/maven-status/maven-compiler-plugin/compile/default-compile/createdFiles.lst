@@ -1,11 +1,13 @@
-com\minifs\controller\FileSystemController.class
+com\minifs\CenariosApp$1.class
 com\minifs\controller\FileSystemController$FileBlockInfo.class
+com\minifs\controller\FileSystemController$PermissionInput.class
+com\minifs\cenarios\Cenarios$1.class
+com\minifs\model\AllocationStrategy.class
+com\minifs\controller\FileSystemController.class
 com\minifs\model\FsNode.class
 com\minifs\model\User.class
 com\minifs\MainApp.class
 com\minifs\service\VirtualFileSystem.class
 com\minifs\controller\FileSystemController$FileInput.class
-com\minifs\controller\FileSystemController$PermissionInput.class
 com\minifs\model\Permission.class
-com\minifs\model\AllocationStrategy.class
 com\minifs\CenariosAlocacao$1.class
