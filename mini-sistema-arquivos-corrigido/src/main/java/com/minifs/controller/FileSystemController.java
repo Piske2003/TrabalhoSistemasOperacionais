@@ -198,11 +198,6 @@ public class FileSystemController {
                 formatCount(fs.getBlockCount()), formatBytes(fs.getBlockSize()), formatBytes(fs.getCapacityBytes())));
     }
 
-    /** Predefinições oferecidas no diálogo de configuração do disco. */
-    private record DiskPreset(String label, int blocks, int blockSize) {
-        @Override public String toString() { return label; }
-    }
-
     private record DiskConfig(int blocks, int blockSize) {}
 
     private void configureDisk() {
@@ -212,39 +207,20 @@ public class FileSystemController {
         ButtonType apply = new ButtonType("Aplicar", ButtonBar.ButtonData.OK_DONE);
         dialog.getDialogPane().getButtonTypes().addAll(apply, ButtonType.CANCEL);
 
-        ComboBox<DiskPreset> presets = new ComboBox<>();
-        presets.getItems().addAll(
-                new DiskPreset("64 x 4 KiB (padrão, 256 KiB)", 64, 4096),
-                new DiskPreset("64 x 1 KiB (64 KiB)", 64, 1024),
-                new DiskPreset("1.024 x 1 KiB (1 MiB)", 1024, 1024),
-                new DiskPreset("16.384 x 4 KiB (64 MiB)", 16_384, 4096),
-                new DiskPreset("262.144 x 4 KiB (1 GiB)", 262_144, 4096),
-                new DiskPreset("1.048.576 x 4 KiB (4 GiB)", 1_048_576, 4096),
-                new DiskPreset("4.194.304 x 4 KiB (16 GiB)", 4_194_304, 4096));
-        presets.setPromptText("Escolha uma predefinição...");
-        presets.setMaxWidth(Double.MAX_VALUE);
-
         TextField blocks = new TextField(String.valueOf(fs.getBlockCount()));
-        blocks.setPromptText("ex.: 64, 1024, 1.000.000");
-        TextField blockSize = new TextField(formatBlockSizeInput(fs.getBlockSize()));
-        blockSize.setPromptText("ex.: 512, 1 KB, 4 KB, 64 KB");
+        blocks.setPromptText("ex.: 64, 1024, 1000000");
+        TextField blockSize = new TextField(String.valueOf(fs.getBlockSize()));
+        blockSize.setPromptText("ex.: 512, 1024, 4096");
         Label preview = new Label();
         preview.setWrapText(true);
         preview.setMaxWidth(380);
 
-        presets.valueProperty().addListener((obs, old, preset) -> {
-            if (preset == null) return;
-            blocks.setText(String.valueOf(preset.blocks()));
-            blockSize.setText(formatBlockSizeInput(preset.blockSize()));
-        });
-
         GridPane form = new GridPane();
         form.setHgap(10);
         form.setVgap(10);
-        form.addRow(0, new Label("Predefinição:"), presets);
-        form.addRow(1, new Label("Quantidade de blocos:"), blocks);
-        form.addRow(2, new Label("Tamanho do bloco:"), blockSize);
-        form.add(preview, 0, 3, 2, 1);
+        form.addRow(0, new Label("Quantidade de blocos:"), blocks);
+        form.addRow(1, new Label("Tamanho do bloco (bytes):"), blockSize);
+        form.add(preview, 0, 2, 2, 1);
         dialog.getDialogPane().setContent(form);
 
         Button applyButton = (Button) dialog.getDialogPane().lookupButton(apply);
@@ -294,13 +270,6 @@ public class FileSystemController {
                 formatCount(fs.getBlockCount()), formatBytes(fs.getBlockSize()), formatBytes(fs.getCapacityBytes())));
     }
 
-    /** Texto do campo de tamanho do bloco: "4 KB", "1 MB" ou bytes. */
-    private static String formatBlockSizeInput(int bytes) {
-        if (bytes % (1024 * 1024) == 0) return (bytes / (1024 * 1024)) + " MB";
-        if (bytes % 1024 == 0) return (bytes / 1024) + " KB";
-        return String.valueOf(bytes);
-    }
-
     /** Aceita "64", "1024", "1.000.000", "1_000_000" ou "1 000 000". */
     static int parseBlockCount(String text) {
         String digits = text == null ? "" : text.trim().replaceAll("[._\\s]", "");
@@ -313,16 +282,16 @@ public class FileSystemController {
         return (int) value;
     }
 
-    /** Aceita bytes ou unidades: "512", "4 KB", "1 MB". */
+    /** Tamanho do bloco em bytes, apenas o número: "512", "1024", "4096". */
     static int parseBlockSize(String text) {
-        long value;
-        try {
-            value = parseSize(text);
-        } catch (IllegalArgumentException ex) {
-            throw new IllegalArgumentException("Tamanho do bloco inválido (ex.: 512, 1 KB, 4 KB).");
+        String digits = text == null ? "" : text.trim().replaceAll("[._\\s]", "");
+        if (!digits.matches("\\d+")) {
+            throw new IllegalArgumentException("Informe o tamanho do bloco em bytes, apenas o número (ex.: 512, 1024, 4096).");
         }
+        long value;
+        try { value = Long.parseLong(digits); } catch (NumberFormatException ex) { value = Long.MAX_VALUE; }
         if (value < 1 || value > MAX_BLOCK_SIZE) {
-            throw new IllegalArgumentException("O tamanho do bloco deve estar entre 1 B e " + formatBytes(MAX_BLOCK_SIZE) + ".");
+            throw new IllegalArgumentException("O tamanho do bloco deve estar entre 1 e " + formatCount(MAX_BLOCK_SIZE) + " bytes.");
         }
         return (int) value;
     }

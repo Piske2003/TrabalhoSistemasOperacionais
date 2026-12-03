@@ -36,11 +36,12 @@ class ControllerHelpersTest {
     @Test
     void interpretaTamanhoDoBloco() {
         assertEquals(512, FileSystemController.parseBlockSize("512"));
-        assertEquals(4096, FileSystemController.parseBlockSize("4 KB"));
-        assertEquals(1 << 20, FileSystemController.parseBlockSize("1 MB"));
-        assertEquals(1 << 30, FileSystemController.parseBlockSize("1 GB"));
+        assertEquals(1024, FileSystemController.parseBlockSize("1024"));
+        assertEquals(1 << 20, FileSystemController.parseBlockSize("1048576"));
+        assertEquals(1 << 30, FileSystemController.parseBlockSize("1.073.741.824"));
         assertThrows(IllegalArgumentException.class, () -> FileSystemController.parseBlockSize("0"));
-        assertThrows(IllegalArgumentException.class, () -> FileSystemController.parseBlockSize("2 GB"));
+        assertThrows(IllegalArgumentException.class, () -> FileSystemController.parseBlockSize("1073741825"));
+        assertThrows(IllegalArgumentException.class, () -> FileSystemController.parseBlockSize("1 KB"));
         assertThrows(IllegalArgumentException.class, () -> FileSystemController.parseBlockSize("x"));
     }
 

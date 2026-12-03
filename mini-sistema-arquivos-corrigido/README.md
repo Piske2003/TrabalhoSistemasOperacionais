@@ -90,8 +90,8 @@ contíguo.
 - Alteração do tamanho de arquivos com permissão de escrita (veja
   [Alteração de tamanho](#alteração-de-tamanho)).
 - Disco virtual configurável pela tela (botão **Configurar Disco**): quantidade de blocos
-  (1 a 100.000.000) e tamanho do bloco (1 B a 1 GiB, aceita `512`, `4 KB`, `1 MB`), com
-  predefinições. O padrão é 64 blocos de 4 KiB. Reconfigurar apaga o conteúdo do disco.
+  (1 a 100.000.000) e tamanho do bloco em bytes (1 a 1.073.741.824, ex.: `512`, `1024`,
+  `4096`). O padrão é 64 blocos de 4096 bytes. Reconfigurar apaga o conteúdo do disco.
 - Suporte a grandes volumes: bitmap em `BitSet` com contador de blocos ocupados, blocos de
   cada arquivo em `int[]`, tamanhos em `long` (arquivos acima de 2 GiB) e mapa do disco
   desenhado em Canvas com rolagem, que desenha só os blocos visíveis.
