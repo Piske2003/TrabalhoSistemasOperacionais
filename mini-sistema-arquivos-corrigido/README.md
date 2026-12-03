@@ -89,7 +89,13 @@ contíguo.
   `documento (1).txt`.
 - Alteração do tamanho de arquivos com permissão de escrita (veja
   [Alteração de tamanho](#alteração-de-tamanho)).
-- Disco virtual com 64 blocos de 1 KiB e bitmap de ocupação.
+- Disco virtual configurável pela tela (botão **Configurar Disco**): quantidade de blocos
+  (1 a 100.000.000) e tamanho do bloco (1 B a 1 GiB, aceita `512`, `4 KB`, `1 MB`), com
+  predefinições. O padrão é 64 blocos de 4 KiB. Reconfigurar apaga o conteúdo do disco.
+- Suporte a grandes volumes: bitmap em `BitSet` com contador de blocos ocupados, blocos de
+  cada arquivo em `int[]`, tamanhos em `long` (arquivos acima de 2 GiB) e mapa do disco
+  desenhado em Canvas com rolagem, que desenha só os blocos visíveis.
+- Tamanhos de arquivo aceitam unidades: `1500`, `64 KB`, `1,5 MB`, `3 GB`.
 - Escolha da estratégia de alocação na tela inicial: encadeada, contígua ou indexada.
 - Ao trocar a estratégia, o disco virtual é reiniciado, removendo pastas, arquivos e usuários.
 - A desfragmentação não é exibida para a estratégia indexada, pois seus blocos não dependem de ordem contígua.

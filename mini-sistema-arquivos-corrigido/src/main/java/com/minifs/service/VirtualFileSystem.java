@@ -5,40 +5,58 @@ import com.minifs.model.FsNode;
 import com.minifs.model.Permission;
 import com.minifs.model.User;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.Comparator;
-import java.util.EnumSet;
+import java.util.Deque;
 import java.util.List;
 import java.util.Set;
 
-/** Sistema de arquivos didático mantido inteiramente em memória. */
+/**
+ * Sistema de arquivos didático mantido inteiramente em memória.
+ *
+ * <p>O bitmap é um {@link BitSet} (1 bit por bloco, buscas palavra a palavra com
+ * {@code nextClearBit}/{@code nextSetBit}) e a quantidade de blocos ocupados é mantida
+ * num contador, de modo que discos com milhões de blocos continuam rápidos.</p>
+ */
 public final class VirtualFileSystem {
-    private final boolean[] bitmap;
+    private final BitSet bitmap;
+    private final int blockCount;
     private final int blockSize;
+    private int usedBlocks;
     private final List<User> users = new ArrayList<>();
     private FsNode root;
     private User currentUser;
 
     public VirtualFileSystem(int blockCount, int blockSize) {
         if (blockCount <= 0 || blockSize <= 0) throw new IllegalArgumentException("Quantidade e tamanho dos blocos devem ser positivos.");
-        bitmap = new boolean[blockCount];
+        this.blockCount = blockCount;
         this.blockSize = blockSize;
+        bitmap = new BitSet(blockCount);
         reset();
     }
 
     public FsNode getRoot() { return root; }
-    public int getBlockCount() { return bitmap.length; }
+    public int getBlockCount() { return blockCount; }
     public int getBlockSize() { return blockSize; }
-    public boolean isUsed(int block) { return block >= 0 && block < bitmap.length && bitmap[block]; }
-    public int getUsedBlocks() { return bitmap.length - getFreeBlocks(); }
-    public int getFreeBlocks() { int free = 0; for (boolean used : bitmap) if (!used) free++; return free; }
+    /** Capacidade total do disco em bytes (pode passar de 2 GiB). */
+    public long getCapacityBytes() { return (long) blockCount * blockSize; }
+    public boolean isUsed(int block) { return block >= 0 && block < blockCount && bitmap.get(block); }
+    public int getUsedBlocks() { return usedBlocks; }
+    public int getFreeBlocks() { return blockCount - usedBlocks; }
+    /** Primeiro bloco ocupado a partir de {@code from}, ou -1. */
+    public int nextUsedBlock(int from) {
+        int next = bitmap.nextSetBit(Math.max(0, from));
+        return next < 0 || next >= blockCount ? -1 : next;
+    }
     public User getCurrentUser() { return currentUser; }
     public List<User> getUsers() { return Collections.unmodifiableList(users); }
 
     public void reset() {
-        Arrays.fill(bitmap, false);
+        bitmap.clear();
+        usedBlocks = 0;
         users.clear();
         currentUser = new User("admin");
         users.add(currentUser);
@@ -68,28 +86,32 @@ public final class VirtualFileSystem {
         return directory;
     }
 
-    public FsNode createFile(FsNode parent, String name, int sizeBytes) {
+    public FsNode createFile(FsNode parent, String name, long sizeBytes) {
         return createFile(parent, name, sizeBytes, AllocationStrategy.LINKED);
     }
 
-    public FsNode createFile(FsNode parent, String name, int sizeBytes, AllocationStrategy strategy) {
+    public FsNode createFile(FsNode parent, String name, long sizeBytes, AllocationStrategy strategy) {
         validateParentAndName(parent, name);
         if (sizeBytes < 0) throw new IllegalArgumentException("O tamanho do arquivo não pode ser negativo.");
         if (strategy == null) throw new IllegalArgumentException("Selecione uma estratégia de alocação.");
-        long dataCountLong = sizeBytes == 0 ? 0 : ((long) sizeBytes + blockSize - 1) / blockSize;
-        long requiredLong = dataCountLong + (strategy == AllocationStrategy.INDEXED ? 1 : 0);
-        if (requiredLong > getFreeBlocks()) throw new IllegalStateException("Não há blocos livres suficientes.");
-        int dataCount = (int) dataCountLong;
-        int required = (int) requiredLong;
+        long dataCount = dataBlocksFor(sizeBytes);
+        long required = dataCount + (strategy == AllocationStrategy.INDEXED ? 1 : 0);
+        if (required > getFreeBlocks()) throw new IllegalStateException("Não há blocos livres suficientes.");
 
-        List<Integer> allocated = strategy == AllocationStrategy.CONTIGUOUS ? findContiguousBlocks(dataCount) : findFreeBlocks(required);
-        if (allocated == null) throw new IllegalStateException("Não existe uma sequência contígua de blocos livres suficiente.");
         FsNode file = new FsNode(name.trim(), false, sizeBytes, currentUser, strategy);
-        if (strategy == AllocationStrategy.INDEXED) {
-            file.setIndexBlock(allocated.remove(0));
-            bitmap[file.getIndexBlock()] = true;
+        if (strategy == AllocationStrategy.CONTIGUOUS) {
+            int start = findContiguousStart(bitmap, (int) dataCount);
+            if (start < 0) throw new IllegalStateException("Não existe uma sequência contígua de blocos livres suficiente.");
+            markRange(start, (int) dataCount);
+            file.addBlockRange(start, (int) dataCount);
+        } else {
+            if (strategy == AllocationStrategy.INDEXED) {
+                int index = bitmap.nextClearBit(0);
+                mark(index);
+                file.setIndexBlock(index);
+            }
+            file.addBlocks(takeFreeBlocks((int) dataCount));
         }
-        for (int block : allocated) { bitmap[block] = true; file.addBlock(block); }
         parent.addChild(file);
         return file;
     }
@@ -102,7 +124,7 @@ public final class VirtualFileSystem {
         file.setPermissions(registeredUser, permissions);
     }
 
-    public void resizeFile(FsNode file, int newSizeBytes) {
+    public void resizeFile(FsNode file, long newSizeBytes) {
         if (file == null || file.isDirectory()) throw new IllegalArgumentException("Selecione um arquivo válido.");
         if (newSizeBytes < 0) throw new IllegalArgumentException("O tamanho do arquivo não pode ser negativo.");
         if (!file.hasPermission(currentUser, Permission.WRITE)) {
@@ -112,63 +134,63 @@ public final class VirtualFileSystem {
 
         // O espaço é reservado em blocos inteiros: se o novo tamanho ocupa a mesma
         // quantidade de blocos, os dados permanecem nos mesmos endereços físicos.
-        int newBlockCount = (int) dataBlocksFor(newSizeBytes);
-        if (newBlockCount == file.getBlocks().size()) {
+        long newCountLong = dataBlocksFor(newSizeBytes);
+        int current = file.getBlockCount();
+        if (newCountLong == current) {
             file.setSizeBytes(newSizeBytes);
             return;
         }
 
-        AllocationStrategy strategy = file.getAllocationStrategy();
-
         // Redução (qualquer estratégia): mantém os blocos iniciais (e o bloco de índice)
         // e libera apenas os blocos finais.
-        if (newBlockCount < file.getBlocks().size()) {
-            List<Integer> blocks = new ArrayList<>(file.getBlocks());
-            for (int block : blocks.subList(newBlockCount, blocks.size())) bitmap[block] = false;
-            file.replaceBlocks(blocks.subList(0, newBlockCount));
+        if (newCountLong < current) {
+            int newCount = (int) newCountLong;
+            for (int i = newCount; i < current; i++) unmark(file.getBlock(i));
+            file.truncateBlocks(newCount);
+            file.setSizeBytes(newSizeBytes);
+            return;
+        }
+
+        long extraLong = newCountLong - current;
+        if (extraLong > getFreeBlocks()) throw new IllegalStateException("Não há blocos livres suficientes.");
+        int extra = (int) extraLong;
+        int newCount = (int) newCountLong;
+        AllocationStrategy strategy = file.getAllocationStrategy();
+
+        // Aumento indexado ou encadeado: o índice (ou o ponteiro do último bloco) pode
+        // apontar para qualquer bloco do disco, então os blocos atuais permanecem onde
+        // estão e apenas os novos são acrescentados.
+        if (strategy != AllocationStrategy.CONTIGUOUS) {
+            file.addBlocks(takeFreeBlocks(extra));
             file.setSizeBytes(newSizeBytes);
             return;
         }
 
         // Aumento contíguo: se os blocos logo após o fim do arquivo estiverem livres,
-        // cresce no lugar; caso contrário, cai na realocação completa abaixo.
-        if (strategy == AllocationStrategy.CONTIGUOUS && canGrowInPlace(file, newBlockCount)) {
-            List<Integer> blocks = file.getBlocks();
-            int start = blocks.get(0);
-            for (int block = start + blocks.size(); block < start + newBlockCount; block++) {
-                bitmap[block] = true;
-                file.addBlock(block);
+        // cresce no lugar.
+        if (current > 0) {
+            int end = file.getBlock(0) + current;
+            if ((long) file.getBlock(0) + newCount <= blockCount && isFreeRange(end, extra)) {
+                markRange(end, extra);
+                file.addBlockRange(end, extra);
+                file.setSizeBytes(newSizeBytes);
+                return;
             }
-            file.setSizeBytes(newSizeBytes);
-            return;
         }
 
-        // Aumento indexado ou encadeado: o índice (ou o ponteiro do último bloco) pode
-        // apontar para qualquer bloco do disco, então os blocos atuais permanecem onde
-        // estão e apenas os novos são acrescentados.
-        if (strategy == AllocationStrategy.INDEXED || strategy == AllocationStrategy.LINKED) {
-            List<Integer> extra = findFreeBlocks(newBlockCount - file.getBlocks().size());
-            if (extra == null) throw new IllegalStateException("Não há blocos livres suficientes.");
-            for (int block : extra) { bitmap[block] = true; file.addBlock(block); }
-            file.setSizeBytes(newSizeBytes);
-            return;
-        }
+        // Sem espaço logo após o fim: realoca o arquivo inteiro numa sequência livre,
+        // considerando os blocos atuais do próprio arquivo como disponíveis.
+        int oldStart = current > 0 ? file.getBlock(0) : -1;
+        if (current > 0) bitmap.clear(oldStart, oldStart + current);
+        int start = findContiguousStart(bitmap, newCount);
+        if (current > 0) bitmap.set(oldStart, oldStart + current);
+        if (start < 0) throw new IllegalStateException("Não existe uma sequência contígua de blocos livres suficiente.");
 
-        // Só chega aqui o aumento contíguo sem espaço logo após o fim: realoca o arquivo inteiro.
-        boolean[] previousBitmap = bitmap.clone();
-        List<Integer> previousBlocks = new ArrayList<>(file.getBlocks());
-        Integer previousIndexBlock = file.getIndexBlock();
-
-        try {
-            releaseFileBlocks(file);
-            allocateBlocks(file, newSizeBytes, file.getAllocationStrategy());
-            file.setSizeBytes(newSizeBytes);
-        } catch (RuntimeException exception) {
-            System.arraycopy(previousBitmap, 0, bitmap, 0, bitmap.length);
-            file.replaceBlocks(previousBlocks);
-            file.setIndexBlock(previousIndexBlock);
-            throw exception;
-        }
+        if (current > 0) unmarkRange(oldStart, current);
+        markRange(start, newCount);
+        file.clearBlocks();
+        file.addBlockRange(start, newCount);
+        file.setSizeBytes(newSizeBytes);
     }
 
     public void delete(FsNode node) {
@@ -181,59 +203,78 @@ public final class VirtualFileSystem {
     public int defragment() {
         List<FsNode> files = new ArrayList<>();
         collectFiles(root, files);
-        boolean[] compacted = new boolean[bitmap.length];
+        BitSet compacted = new BitSet(blockCount);
         int moved = 0;
 
         // Arquivos indexados dispensam desfragmentação: o índice localiza os blocos
         // em qualquer posição, então eles permanecem onde estão.
         for (FsNode file : files) {
             if (file.getAllocationStrategy() != AllocationStrategy.INDEXED) continue;
-            if (file.getIndexBlock() != null) compacted[file.getIndexBlock()] = true;
-            for (int block : file.getBlocks()) compacted[block] = true;
+            if (file.getIndexBlock() != null) compacted.set(file.getIndexBlock());
+            for (int i = 0; i < file.getBlockCount(); i++) compacted.set(file.getBlock(i));
         }
 
         // Contíguos em ordem de posição: cada um vai para a primeira sequência livre.
         // A posição original sempre continua livre, então ele nunca se afasta do início.
         List<FsNode> contiguous = new ArrayList<>();
         for (FsNode file : files) {
-            if (file.getAllocationStrategy() == AllocationStrategy.CONTIGUOUS && !file.getBlocks().isEmpty()) contiguous.add(file);
+            if (file.getAllocationStrategy() == AllocationStrategy.CONTIGUOUS && file.getBlockCount() > 0) contiguous.add(file);
         }
-        contiguous.sort(Comparator.comparingInt(file -> file.getBlocks().get(0)));
+        contiguous.sort(Comparator.comparingInt(file -> file.getBlock(0)));
         for (FsNode file : contiguous) {
-            List<Integer> blocks = findContiguousBlocks(compacted, file.getBlocks().size());
-            for (int i = 0; i < blocks.size(); i++) {
-                if (!file.getBlocks().get(i).equals(blocks.get(i))) moved++;
-                compacted[blocks.get(i)] = true;
-            }
-            file.replaceBlocks(blocks);
+            int count = file.getBlockCount();
+            int oldStart = file.getBlock(0);
+            int start = findContiguousStart(compacted, count);
+            if (start != oldStart) moved += count;
+            compacted.set(start, start + count);
+            file.clearBlocks();
+            file.addBlockRange(start, count);
         }
 
         // Encadeados preenchem os blocos livres restantes a partir do início.
         int next = 0;
         for (FsNode file : files) {
             if (file.getAllocationStrategy() != AllocationStrategy.LINKED) continue;
-            List<Integer> blocks = new ArrayList<>();
-            for (int old : file.getBlocks()) {
-                while (compacted[next]) next++;
-                if (old != next) moved++;
-                blocks.add(next);
-                compacted[next++] = true;
+            int[] blocks = new int[file.getBlockCount()];
+            for (int i = 0; i < blocks.length; i++) {
+                next = compacted.nextClearBit(next);
+                if (file.getBlock(i) != next) moved++;
+                blocks[i] = next;
+                compacted.set(next++);
             }
             file.replaceBlocks(blocks);
         }
 
-        System.arraycopy(compacted, 0, bitmap, 0, bitmap.length);
+        bitmap.clear();
+        bitmap.or(compacted);
+        usedBlocks = compacted.cardinality();
         return moved;
     }
 
     public int countFiles(FsNode node) {
         if (node == null) return 0;
-        if (!node.isDirectory()) return 1;
-        return node.getChildren().stream().mapToInt(this::countFiles).sum();
+        int count = 0;
+        Deque<FsNode> pending = new ArrayDeque<>();
+        pending.push(node);
+        while (!pending.isEmpty()) {
+            FsNode current = pending.pop();
+            if (!current.isDirectory()) count++;
+            else for (FsNode child : current.getChildren()) pending.push(child);
+        }
+        return count;
     }
     public int countDirectories(FsNode node) {
         if (node == null || !node.isDirectory()) return 0;
-        return 1 + node.getChildren().stream().mapToInt(this::countDirectories).sum();
+        int count = 0;
+        Deque<FsNode> pending = new ArrayDeque<>();
+        pending.push(node);
+        while (!pending.isEmpty()) {
+            FsNode current = pending.pop();
+            if (!current.isDirectory()) continue;
+            count++;
+            for (FsNode child : current.getChildren()) pending.push(child);
+        }
+        return count;
     }
     public String pathOf(FsNode node) {
         if (node == null) throw new IllegalArgumentException("Item inválido.");
@@ -243,83 +284,95 @@ public final class VirtualFileSystem {
         return parts.isEmpty() ? "/" : "/" + String.join("/", parts);
     }
 
+    /** Todos os arquivos (não diretórios) da árvore. */
+    public List<FsNode> listFiles() {
+        List<FsNode> files = new ArrayList<>();
+        collectFiles(root, files);
+        return files;
+    }
+
     private void validateParentAndName(FsNode parent, String name) {
         if (parent == null || !parent.isDirectory()) throw new IllegalArgumentException("Selecione um diretório válido.");
         if (name == null || name.isBlank() || name.contains("/") || name.contains("\\")) throw new IllegalArgumentException("Informe um nome válido, sem barras.");
         String normalized = name.trim();
         if (parent.getChildren().stream().anyMatch(child -> child.getName().equalsIgnoreCase(normalized))) throw new IllegalArgumentException("Já existe um item com esse nome na pasta.");
     }
-    private List<Integer> findFreeBlocks(int count) {
-        List<Integer> result = new ArrayList<>();
-        for (int i = 0; i < bitmap.length && result.size() < count; i++) if (!bitmap[i]) result.add(i);
-        return result.size() == count ? result : null;
-    }
-    private List<Integer> findContiguousBlocks(int count) {
-        return findContiguousBlocks(bitmap, count);
-    }
-    private static List<Integer> findContiguousBlocks(boolean[] map, int count) {
-        if (count == 0) return new ArrayList<>();
-        int run = 0;
-        for (int i = 0; i < map.length; i++) {
-            run = map[i] ? 0 : run + 1;
-            if (run == count) { List<Integer> result = new ArrayList<>(); for (int b = i - count + 1; b <= i; b++) result.add(b); return result; }
+
+    /** Reserva os {@code count} primeiros blocos livres (o chamador já validou que existem). */
+    private int[] takeFreeBlocks(int count) {
+        int[] result = new int[count];
+        int block = 0;
+        for (int i = 0; i < count; i++) {
+            block = bitmap.nextClearBit(block);
+            result[i] = block++;
         }
-        return null;
+        for (int b : result) bitmap.set(b);
+        usedBlocks += count;
+        return result;
     }
+
+    /** Início da primeira sequência livre com {@code count} blocos, ou -1. */
+    private int findContiguousStart(BitSet map, int count) {
+        if (count == 0) return 0;
+        int start = map.nextClearBit(0);
+        while (start < blockCount && (long) start + count <= blockCount) {
+            int nextUsed = map.nextSetBit(start);
+            int end = nextUsed < 0 || nextUsed > blockCount ? blockCount : nextUsed;
+            if (end - start >= count) return start;
+            if (nextUsed < 0) return -1;
+            start = map.nextClearBit(nextUsed);
+        }
+        return -1;
+    }
+
+    private boolean isFreeRange(int from, int count) {
+        int nextUsed = bitmap.nextSetBit(from);
+        return nextUsed < 0 || nextUsed >= from + count;
+    }
+
+    private void mark(int block) { bitmap.set(block); usedBlocks++; }
+    private void unmark(int block) { bitmap.clear(block); usedBlocks--; }
+    private void markRange(int start, int count) { bitmap.set(start, start + count); usedBlocks += count; }
+    private void unmarkRange(int start, int count) { bitmap.clear(start, start + count); usedBlocks -= count; }
+
     private User findUser(String username) {
         if (username == null) return null;
         return users.stream().filter(user -> user.username().equalsIgnoreCase(username.trim())).findFirst().orElse(null);
     }
     private void ensureDeletePermission(FsNode node) {
-        if (!node.isDirectory() && !node.hasPermission(currentUser, Permission.DELETE)) throw new IllegalStateException("O usuário atual não possui permissão para excluir " + node.getName() + ".");
-        for (FsNode child : node.getChildren()) ensureDeletePermission(child);
+        Deque<FsNode> pending = new ArrayDeque<>();
+        pending.push(node);
+        while (!pending.isEmpty()) {
+            FsNode current = pending.pop();
+            if (!current.isDirectory() && !current.hasPermission(currentUser, Permission.DELETE)) {
+                throw new IllegalStateException("O usuário atual não possui permissão para excluir " + current.getName() + ".");
+            }
+            for (FsNode child : current.getChildren()) pending.push(child);
+        }
     }
     private void releaseRecursively(FsNode node) {
-        for (FsNode child : new ArrayList<>(node.getChildren())) releaseRecursively(child);
-        for (int block : node.getBlocks()) bitmap[block] = false;
-        if (node.getIndexBlock() != null) bitmap[node.getIndexBlock()] = false;
-    }
-
-    private void releaseFileBlocks(FsNode file) {
-        for (int block : file.getBlocks()) bitmap[block] = false;
-        if (file.getIndexBlock() != null) bitmap[file.getIndexBlock()] = false;
-        file.clearBlocks();
-        file.setIndexBlock(null);
-    }
-
-    private boolean canGrowInPlace(FsNode file, int newBlockCount) {
-        List<Integer> blocks = file.getBlocks();
-        if (blocks.isEmpty() || newBlockCount <= blocks.size()) return false;
-        int start = blocks.get(0);
-        if ((long) start + newBlockCount > bitmap.length) return false;
-        for (int block = start + blocks.size(); block < start + newBlockCount; block++) {
-            if (bitmap[block]) return false;
+        Deque<FsNode> pending = new ArrayDeque<>();
+        pending.push(node);
+        while (!pending.isEmpty()) {
+            FsNode current = pending.pop();
+            for (FsNode child : current.getChildren()) pending.push(child);
+            for (int i = 0; i < current.getBlockCount(); i++) unmark(current.getBlock(i));
+            if (current.getIndexBlock() != null) unmark(current.getIndexBlock());
         }
-        return true;
     }
 
-    private long dataBlocksFor(int sizeBytes) {
-        return sizeBytes == 0 ? 0 : ((long) sizeBytes + blockSize - 1) / blockSize;
+    private long dataBlocksFor(long sizeBytes) {
+        return sizeBytes == 0 ? 0 : (sizeBytes - 1) / blockSize + 1;
     }
 
-    private void allocateBlocks(FsNode file, int sizeBytes, AllocationStrategy strategy) {
-        long dataCountLong = sizeBytes == 0 ? 0 : ((long) sizeBytes + blockSize - 1) / blockSize;
-        long requiredLong = dataCountLong + (strategy == AllocationStrategy.INDEXED ? 1 : 0);
-        if (requiredLong > getFreeBlocks()) throw new IllegalStateException("Não há blocos livres suficientes.");
-        int dataCount = (int) dataCountLong;
-        int required = (int) requiredLong;
-        List<Integer> allocated = strategy == AllocationStrategy.CONTIGUOUS
-                ? findContiguousBlocks(dataCount)
-                : findFreeBlocks(required);
-        if (allocated == null) throw new IllegalStateException("Não existe uma sequência contígua de blocos livres suficiente.");
-        if (strategy == AllocationStrategy.INDEXED) {
-            file.setIndexBlock(allocated.remove(0));
-            bitmap[file.getIndexBlock()] = true;
-        }
-        for (int block : allocated) { bitmap[block] = true; file.addBlock(block); }
-    }
     private void collectFiles(FsNode node, List<FsNode> files) {
-        if (!node.isDirectory()) { files.add(node); return; }
-        for (FsNode child : node.getChildren()) collectFiles(child, files);
+        Deque<FsNode> pending = new ArrayDeque<>();
+        pending.push(node);
+        while (!pending.isEmpty()) {
+            FsNode current = pending.pop();
+            if (!current.isDirectory()) { files.add(current); continue; }
+            List<FsNode> children = current.getChildren();
+            for (int i = children.size() - 1; i >= 0; i--) pending.push(children.get(i));
+        }
     }
 }

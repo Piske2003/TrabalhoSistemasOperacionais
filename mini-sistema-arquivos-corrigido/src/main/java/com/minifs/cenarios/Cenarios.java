@@ -212,7 +212,7 @@ public final class Cenarios {
 
         void redimensionar(String nome, int bytes) {
             FsNode arquivo = buscar(nome);
-            int tamanhoAntes = arquivo.getSizeBytes();
+            long tamanhoAntes = arquivo.getSizeBytes();
             List<Integer> antes = List.copyOf(arquivo.getBlocks());
             Integer indiceAntes = arquivo.getIndexBlock();
             try {
@@ -270,7 +270,7 @@ public final class Cenarios {
 
         private static ArquivoInfo descrever(FsNode arquivo, char letra) {
             List<Integer> blocos = List.copyOf(arquivo.getBlocks());
-            int folga = blocos.isEmpty() ? 0 : blocos.size() * TAMANHO_BLOCO - arquivo.getSizeBytes();
+            int folga = blocos.isEmpty() ? 0 : (int) (blocos.size() * (long) TAMANHO_BLOCO - arquivo.getSizeBytes());
             String estrutura = switch (arquivo.getAllocationStrategy()) {
                 case CONTIGUOUS -> blocos.isEmpty() ? "sem blocos"
                         : "início " + blocos.get(0) + ", " + blocos.size() + " bloco(s)";
@@ -278,7 +278,7 @@ public final class Cenarios {
                 case LINKED -> blocos.isEmpty() ? "cadeia vazia"
                         : "cadeia " + blocos.stream().map(String::valueOf).collect(Collectors.joining(" -> ")) + " -> fim";
             };
-            return new ArquivoInfo(letra, arquivo.getName(), arquivo.getSizeBytes(), arquivo.getAllocationStrategy(),
+            return new ArquivoInfo(letra, arquivo.getName(), Math.toIntExact(arquivo.getSizeBytes()), arquivo.getAllocationStrategy(),
                     blocos, arquivo.getIndexBlock(), folga, estrutura);
         }
     }

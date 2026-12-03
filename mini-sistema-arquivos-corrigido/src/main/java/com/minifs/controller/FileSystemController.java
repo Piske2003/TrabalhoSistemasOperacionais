@@ -5,7 +5,6 @@ import com.minifs.model.AllocationStrategy;
 import com.minifs.model.Permission;
 import com.minifs.model.User;
 import com.minifs.service.VirtualFileSystem;
-import javafx.beans.binding.Bindings;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.Parent;
@@ -14,17 +13,31 @@ import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
 import javafx.scene.text.Font;
 import javafx.scene.text.FontWeight;
+import java.math.BigDecimal;
 import java.util.EnumSet;
-import java.util.List;
+import java.util.HashSet;
+import java.util.Locale;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class FileSystemController {
-    private static final int DISK_COLUMNS = 8;
-    private static final int DISK_ROWS = 8;
-    private final VirtualFileSystem fs = new VirtualFileSystem(64, 1024);
+    /** Configuração inicial do disco; pode ser alterada na tela em "Configurar Disco". */
+    private static final int DEFAULT_BLOCK_COUNT = 64;
+    private static final int DEFAULT_BLOCK_SIZE = 4096;
+    static final int MAX_BLOCK_COUNT = 100_000_000;
+    static final long MAX_BLOCK_SIZE = 1L << 30;
+    /** Quantas faixas de blocos mostrar nos detalhes antes de resumir. */
+    private static final int MAX_RANGES_SHOWN = 40;
+    private static final Pattern SIZE_PATTERN =
+            Pattern.compile("^\\s*(\\d+(?:[.,]\\d+)?)\\s*(B|KB|KIB|K|MB|MIB|M|GB|GIB|G|TB|TIB|T)?\\s*$", Pattern.CASE_INSENSITIVE);
+
+    private VirtualFileSystem fs = new VirtualFileSystem(DEFAULT_BLOCK_COUNT, DEFAULT_BLOCK_SIZE);
     private final TreeView<FsNode> tree = new TreeView<>();
-    private final GridPane diskGrid = new GridPane();
+    private final DiskMapView diskMap = new DiskMapView();
     private final Label status = new Label(">>> Sistema Operacional Virtual pronto. Aguardando comandos...");
     private final Label summary = new Label();
+    private final Label diskTitle = new Label();
     private final TextArea details = new TextArea();
     private final ComboBox<AllocationStrategy> allocationStrategy = new ComboBox<>();
     private final MenuButton loggedUser = new MenuButton();
@@ -125,35 +138,28 @@ public class FileSystemController {
         right.setStyle(panelStyle());
         HBox.setHgrow(right, Priority.ALWAYS);
 
-        Label diskTitle = new Label("MAPA DO DISCO VIRTUAL [64 Blocos x 1 KiB]");
         diskTitle.setFont(Font.font("Consolas", FontWeight.BOLD, 14));
         diskTitle.setStyle("-fx-text-fill: #00ff66;");
+        diskTitle.setWrapText(true);
+        updateDiskTitle();
+
+        Button configureDisk = createTechButton("⚙ Configurar Disco");
+        configureDisk.setMaxWidth(Region.USE_PREF_SIZE);
+        configureDisk.setMinWidth(Region.USE_PREF_SIZE);
+        configureDisk.setOnAction(e -> configureDisk());
+        Region titleSpacer = new Region();
+        HBox.setHgrow(titleSpacer, Priority.ALWAYS);
+        HBox diskHeader = new HBox(10, diskTitle, titleSpacer, configureDisk);
+        diskHeader.setAlignment(Pos.CENTER_LEFT);
 
         summary.setStyle("-fx-text-fill: #c9d1d9; -fx-font-family: 'Consolas'; -fx-font-size: 12px;");
         summary.setWrapText(true);
         
-        diskGrid.setHgap(8);
-        diskGrid.setVgap(8);
-        diskGrid.setPadding(new Insets(6, 0, 6, 0));
-        for (int i = 0; i < DISK_COLUMNS; i++) {
-            ColumnConstraints column = new ColumnConstraints();
-            column.setPercentWidth(100.0 / DISK_COLUMNS);
-            diskGrid.getColumnConstraints().add(column);
-        }
-        for (int i = 0; i < DISK_ROWS; i++) {
-            RowConstraints row = new RowConstraints();
-            row.setPercentHeight(100.0 / DISK_ROWS);
-            diskGrid.getRowConstraints().add(row);
-        }
-        diskGrid.setMinWidth(0);
-        diskGrid.setMinHeight(48 * DISK_ROWS + (DISK_ROWS - 1) * diskGrid.getVgap() + 12);
-        ScrollPane diskScroll = new ScrollPane(diskGrid);
-        diskScroll.setFitToWidth(true);
-        diskScroll.setFitToHeight(true);
-        diskScroll.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
-        diskScroll.setMinSize(0, 0);
-        diskScroll.getStyleClass().add("disk-scroll");
-        VBox.setVgrow(diskScroll, Priority.ALWAYS);
+        // Mapa virtualizado: desenha só as linhas visíveis e tem rolagem própria,
+        // então suporta discos com milhões de blocos.
+        diskMap.setPrefHeight(420);
+        VBox.setMargin(diskMap, new Insets(6, 0, 6, 0));
+        VBox.setVgrow(diskMap, Priority.ALWAYS);
 
         Label legend = new Label("■ [Livre: Cinza Escuro]   |   ■ [Dados Úteis: Verde Terminal]   |   ■ [Slack Space: Laranja Alerta]");
         legend.setWrapText(true);
@@ -175,7 +181,7 @@ public class FileSystemController {
             refreshDisk(selected);
         });
 
-        right.getChildren().addAll(diskTitle, summary, diskScroll, legend, new Separator(), detailTitle, details);
+        right.getChildren().addAll(diskHeader, summary, diskMap, legend, new Separator(), detailTitle, details);
         main.getChildren().addAll(left, right);
         root.setCenter(main);
 
@@ -185,6 +191,140 @@ public class FileSystemController {
 
         refreshDisk();
         return root;
+    }
+
+    private void updateDiskTitle() {
+        diskTitle.setText(String.format("MAPA DO DISCO VIRTUAL [%s Blocos x %s = %s]",
+                formatCount(fs.getBlockCount()), formatBytes(fs.getBlockSize()), formatBytes(fs.getCapacityBytes())));
+    }
+
+    /** Predefinições oferecidas no diálogo de configuração do disco. */
+    private record DiskPreset(String label, int blocks, int blockSize) {
+        @Override public String toString() { return label; }
+    }
+
+    private record DiskConfig(int blocks, int blockSize) {}
+
+    private void configureDisk() {
+        Dialog<DiskConfig> dialog = new Dialog<>();
+        dialog.setTitle("Configurar Disco");
+        dialog.setHeaderText("Quantidade e tamanho dos blocos do disco virtual");
+        ButtonType apply = new ButtonType("Aplicar", ButtonBar.ButtonData.OK_DONE);
+        dialog.getDialogPane().getButtonTypes().addAll(apply, ButtonType.CANCEL);
+
+        ComboBox<DiskPreset> presets = new ComboBox<>();
+        presets.getItems().addAll(
+                new DiskPreset("64 x 4 KiB (padrão, 256 KiB)", 64, 4096),
+                new DiskPreset("64 x 1 KiB (64 KiB)", 64, 1024),
+                new DiskPreset("1.024 x 1 KiB (1 MiB)", 1024, 1024),
+                new DiskPreset("16.384 x 4 KiB (64 MiB)", 16_384, 4096),
+                new DiskPreset("262.144 x 4 KiB (1 GiB)", 262_144, 4096),
+                new DiskPreset("1.048.576 x 4 KiB (4 GiB)", 1_048_576, 4096),
+                new DiskPreset("4.194.304 x 4 KiB (16 GiB)", 4_194_304, 4096));
+        presets.setPromptText("Escolha uma predefinição...");
+        presets.setMaxWidth(Double.MAX_VALUE);
+
+        TextField blocks = new TextField(String.valueOf(fs.getBlockCount()));
+        blocks.setPromptText("ex.: 64, 1024, 1.000.000");
+        TextField blockSize = new TextField(formatBlockSizeInput(fs.getBlockSize()));
+        blockSize.setPromptText("ex.: 512, 1 KB, 4 KB, 64 KB");
+        Label preview = new Label();
+        preview.setWrapText(true);
+        preview.setMaxWidth(380);
+
+        presets.valueProperty().addListener((obs, old, preset) -> {
+            if (preset == null) return;
+            blocks.setText(String.valueOf(preset.blocks()));
+            blockSize.setText(formatBlockSizeInput(preset.blockSize()));
+        });
+
+        GridPane form = new GridPane();
+        form.setHgap(10);
+        form.setVgap(10);
+        form.addRow(0, new Label("Predefinição:"), presets);
+        form.addRow(1, new Label("Quantidade de blocos:"), blocks);
+        form.addRow(2, new Label("Tamanho do bloco:"), blockSize);
+        form.add(preview, 0, 3, 2, 1);
+        dialog.getDialogPane().setContent(form);
+
+        Button applyButton = (Button) dialog.getDialogPane().lookupButton(apply);
+        Runnable validate = () -> {
+            try {
+                int count = parseBlockCount(blocks.getText());
+                int size = parseBlockSize(blockSize.getText());
+                long capacity = (long) count * size;
+                preview.setStyle("-fx-text-fill: #1f6f43;");
+                preview.setText(String.format("Capacidade total: %s (%s bytes).%nO conteúdo atual do disco será apagado ao aplicar.",
+                        formatBytes(capacity), formatCount(capacity)));
+                applyButton.setDisable(false);
+            } catch (IllegalArgumentException ex) {
+                preview.setStyle("-fx-text-fill: #b42318;");
+                preview.setText(ex.getMessage());
+                applyButton.setDisable(true);
+            }
+        };
+        blocks.textProperty().addListener((obs, old, value) -> validate.run());
+        blockSize.textProperty().addListener((obs, old, value) -> validate.run());
+        validate.run();
+
+        dialog.setResultConverter(button -> button == apply
+                ? new DiskConfig(parseBlockCount(blocks.getText()), parseBlockSize(blockSize.getText()))
+                : null);
+        dialog.showAndWait().ifPresent(this::applyDiskConfig);
+    }
+
+    private void applyDiskConfig(DiskConfig config) {
+        boolean hasContent = !fs.getRoot().getChildren().isEmpty() || fs.getUsers().size() > 1;
+        if (hasContent) {
+            Alert confirm = new Alert(Alert.AlertType.CONFIRMATION,
+                    "Reconfigurar o disco apagará todas as pastas, arquivos e usuários. Continuar?",
+                    ButtonType.YES, ButtonType.NO);
+            confirm.setTitle("Alerta de Kernel");
+            confirm.setHeaderText("Reformatação do Disco Virtual");
+            if (confirm.showAndWait().orElse(ButtonType.NO) != ButtonType.YES) return;
+        }
+        fs = new VirtualFileSystem(config.blocks(), config.blockSize());
+        refreshLoggedUserMenu();
+        tree.setRoot(makeTree(fs.getRoot()));
+        tree.getRoot().setExpanded(true);
+        details.setText(">>> Disco reconfigurado. Selecione um item.");
+        updateDiskTitle();
+        refreshDisk();
+        status.setText(String.format(">>> Disco reconfigurado: %s blocos x %s = %s.",
+                formatCount(fs.getBlockCount()), formatBytes(fs.getBlockSize()), formatBytes(fs.getCapacityBytes())));
+    }
+
+    /** Texto do campo de tamanho do bloco: "4 KB", "1 MB" ou bytes. */
+    private static String formatBlockSizeInput(int bytes) {
+        if (bytes % (1024 * 1024) == 0) return (bytes / (1024 * 1024)) + " MB";
+        if (bytes % 1024 == 0) return (bytes / 1024) + " KB";
+        return String.valueOf(bytes);
+    }
+
+    /** Aceita "64", "1024", "1.000.000", "1_000_000" ou "1 000 000". */
+    static int parseBlockCount(String text) {
+        String digits = text == null ? "" : text.trim().replaceAll("[._\\s]", "");
+        if (!digits.matches("\\d+")) throw new IllegalArgumentException("Informe a quantidade de blocos como um número inteiro positivo.");
+        long value;
+        try { value = Long.parseLong(digits); } catch (NumberFormatException ex) { value = Long.MAX_VALUE; }
+        if (value < 1 || value > MAX_BLOCK_COUNT) {
+            throw new IllegalArgumentException("A quantidade de blocos deve estar entre 1 e " + formatCount(MAX_BLOCK_COUNT) + ".");
+        }
+        return (int) value;
+    }
+
+    /** Aceita bytes ou unidades: "512", "4 KB", "1 MB". */
+    static int parseBlockSize(String text) {
+        long value;
+        try {
+            value = parseSize(text);
+        } catch (IllegalArgumentException ex) {
+            throw new IllegalArgumentException("Tamanho do bloco inválido (ex.: 512, 1 KB, 4 KB).");
+        }
+        if (value < 1 || value > MAX_BLOCK_SIZE) {
+            throw new IllegalArgumentException("O tamanho do bloco deve estar entre 1 B e " + formatBytes(MAX_BLOCK_SIZE) + ".");
+        }
+        return (int) value;
     }
 
     private void updateDefragmentationVisibility(Button defragment) {
@@ -250,19 +390,20 @@ public class FileSystemController {
 
         TextField name = new TextField(suggestFileName(parent));
         TextField size = new TextField("1500");
+        size.setPromptText("ex.: 1500, 64 KB, 10 MB, 2 GB");
         GridPane form = new GridPane();
         form.setHgap(10);
         form.setVgap(10);
         form.addRow(0, new Label("Nome:"), name);
-        form.addRow(1, new Label("Tamanho (bytes):"), size);
+        form.addRow(1, new Label("Tamanho (bytes ou KB/MB/GB):"), size);
         d.getDialogPane().setContent(form);
 
         d.setResultConverter(btn -> {
             if (btn == create) {
                 try {
-                    return new FileInput(name.getText(), Integer.parseInt(size.getText()));
-                } catch (Exception ex) {
-                    error("Informe um tamanho inteiro válido em bytes.");
+                    return new FileInput(name.getText(), parseSize(size.getText()));
+                } catch (IllegalArgumentException ex) {
+                    error(ex.getMessage());
                 }
             }
             return null;
@@ -280,16 +421,35 @@ public class FileSystemController {
     }
 
     private String suggestFileName(FsNode directory) {
+        Set<String> taken = new HashSet<>();
+        for (FsNode child : directory.getChildren()) taken.add(child.getName().toLowerCase(Locale.ROOT));
         int suffix = 0;
         while (true) {
             String candidate = suffix == 0 ? "documento.txt" : "documento (" + suffix + ").txt";
-            boolean taken = directory.getChildren().stream()
-                    .anyMatch(child -> child.getName().equalsIgnoreCase(candidate));
-            if (!taken) {
+            if (!taken.contains(candidate.toLowerCase(Locale.ROOT))) {
                 return candidate;
             }
             suffix++;
         }
+    }
+
+    /** Converte "1500", "64 KB", "1,5 MB", "2GiB"... em bytes (múltiplos de 1024). */
+    static long parseSize(String text) {
+        Matcher m = SIZE_PATTERN.matcher(text == null ? "" : text);
+        if (!m.matches()) throw new IllegalArgumentException("Informe um tamanho válido (ex.: 1500, 64 KB, 10 MB, 2 GB).");
+        String unit = m.group(2) == null ? "B" : m.group(2).toUpperCase(Locale.ROOT);
+        int power = switch (unit.charAt(0)) {
+            case 'K' -> 1;
+            case 'M' -> 2;
+            case 'G' -> 3;
+            case 'T' -> 4;
+            default -> 0;
+        };
+        BigDecimal bytes = new BigDecimal(m.group(1).replace(',', '.'))
+                .multiply(BigDecimal.valueOf(1024).pow(power));
+        if (bytes.compareTo(BigDecimal.valueOf(Long.MAX_VALUE)) > 0) throw new IllegalArgumentException("Tamanho grande demais.");
+        if (power == 0 && bytes.stripTrailingZeros().scale() > 0) throw new IllegalArgumentException("Informe um número inteiro de bytes.");
+        return bytes.setScale(0, java.math.RoundingMode.CEILING).longValueExact();
     }
 
     private void resizeSelectedFile() {
@@ -300,14 +460,14 @@ public class FileSystemController {
         }
 
         FsNode file = item.getValue();
-        int previousSize = file.getSizeBytes();
+        long previousSize = file.getSizeBytes();
         TextInputDialog dialog = new TextInputDialog(String.valueOf(previousSize));
         dialog.setTitle("Alterar tamanho do arquivo");
         dialog.setHeaderText("Arquivo: " + file.getName());
-        dialog.setContentText("Novo tamanho (bytes):");
+        dialog.setContentText("Novo tamanho (bytes ou KB/MB/GB):");
         dialog.showAndWait().ifPresent(value -> {
             try {
-                int newSize = Integer.parseInt(value.trim());
+                long newSize = parseSize(value);
                 fs.resizeFile(file, newSize);
                 tree.refresh();
                 showDetails(file);
@@ -316,8 +476,6 @@ public class FileSystemController {
                         ? ">>> O arquivo já tem " + newSize + " bytes."
                         : ">>> Tamanho de " + file.getName() + " alterado de "
                                 + previousSize + " para " + newSize + " bytes.");
-            } catch (NumberFormatException ex) {
-                error("Informe um tamanho inteiro válido em bytes.");
             } catch (IllegalArgumentException | IllegalStateException ex) {
                 error(ex.getMessage());
             }
@@ -405,117 +563,57 @@ public class FileSystemController {
         refreshDisk(null);
     }
 
-    // --- RENDERIZAÇÃO DARK TECH COM NOME DE BLOCOS ATUALIZADO PARA "BLOCO" ---
     private void refreshDisk(FsNode selected) {
-        diskGrid.getChildren().clear();
-        int blockSize = fs.getBlockSize();
-
-        for (int i = 0; i < fs.getBlockCount(); i++) {
-            boolean used = fs.isUsed(i);
-            FileBlockInfo info = used ? getBlockInfo(fs.getRoot(), i, blockSize) : null;
-
-            StackPane cell = new StackPane();
-            cell.setMinSize(0, 0);
-            cell.setMaxSize(Double.MAX_VALUE, Double.MAX_VALUE);
-            cell.setAlignment(Pos.CENTER_LEFT);
-
-            if (used) {
-                int usedSpace = info != null ? info.usedSpace : blockSize;
-                int slackSpace = info != null ? info.slackSpace : 0;
-                String ownerName = info != null ? info.owner : "Alocado";
-
-                // Fundo do bloco representa o Slack Space (Laranja escuro/alerta tecnológico)
-                cell.setStyle("-fx-background-color: #2d1a0e; -fx-border-color: #f97316; -fx-border-radius: 5; -fx-background-radius: 5;");
-
-                // Barra proporcional verde brilhante para o espaço útil preenchido
-                double ratio = (double) usedSpace / blockSize;
-                Region fill = new Region();
-                fill.maxWidthProperty().bind(Bindings.max(0, cell.widthProperty().subtract(2)).multiply(ratio));
-                fill.setStyle("-fx-background-color: #065f46; -fx-background-radius: 4 0 0 4;");
-                cell.getChildren().add(fill);
-
-                // Overlay de texto no bloco
-                VBox text = new VBox(2);
-                text.setAlignment(Pos.CENTER);
-                text.setPadding(new Insets(4));
-
-                boolean isSelectedBlock = selected != null && !selected.isDirectory() && selected.getBlocks().contains(i);
-                String idColor = isSelectedBlock ? "#34d399" : "#ffffff";
-
-                Label lblId = new Label(String.format("BLOCO #%02d", i));
-                lblId.setFont(Font.font("Consolas", FontWeight.BOLD, 11));
-                lblId.setTextFill(Color.web(idColor));
-
-                Label lblOwner = new Label(ownerName);
-                lblOwner.setMinWidth(0);
-                Tooltip.install(cell, new Tooltip(ownerName));
-                lblOwner.setFont(Font.font("Consolas", 10));
-                lblOwner.setTextFill(Color.web("#e2e8f0"));
-
-                Label lblSlack = new Label(slackSpace > 0 ? "Slack: " + slackSpace + "B" : "Full");
-                lblSlack.setFont(Font.font("Consolas", FontWeight.BOLD, 9));
-                lblSlack.setTextFill(Color.web("#fb923c"));
-
-                text.getChildren().addAll(lblId, lblOwner, lblSlack);
-                cell.getChildren().add(text);
-            } else {
-                // Bloco livre (Cinza escuro tecnológico)
-                cell.setStyle("-fx-background-color: #21262d; -fx-border-color: #30363d; -fx-border-radius: 5; -fx-background-radius: 5;");
-
-                VBox text = new VBox(2);
-                text.setAlignment(Pos.CENTER);
-
-                Label lblId = new Label(String.format("BLOCO #%02d", i));
-                lblId.setFont(Font.font("Consolas", FontWeight.BOLD, 11));
-                lblId.setTextFill(Color.web("#8b949e"));
-
-                Label lblFree = new Label("LIVRE");
-                lblFree.setFont(Font.font("Consolas", 10));
-                lblFree.setTextFill(Color.web("#484f58"));
-
-                text.getChildren().addAll(lblId, lblFree);
-                cell.getChildren().add(text);
-            }
-
-            diskGrid.add(cell, i % DISK_COLUMNS, i / DISK_COLUMNS);
-        }
-
-        summary.setText(String.format("USER: %s  |  OCUPADOS: %d/%d  |  LIVRES: %d  |  ARQUIVOS: %d  |  PASTAS: %d",
+        diskMap.update(fs, selected);
+        summary.setText(String.format("USER: %s  |  OCUPADOS: %s/%s  |  LIVRES: %s  |  EM USO: %s de %s  |  ARQUIVOS: %s  |  PASTAS: %s",
                 fs.getCurrentUser().username().toUpperCase(),
-                fs.getUsedBlocks(), fs.getBlockCount(),
-                fs.getFreeBlocks(),
-                fs.countFiles(fs.getRoot()),
-                fs.countDirectories(fs.getRoot()) - 1));
+                formatCount(fs.getUsedBlocks()), formatCount(fs.getBlockCount()),
+                formatCount(fs.getFreeBlocks()),
+                formatBytes((long) fs.getUsedBlocks() * fs.getBlockSize()), formatBytes(fs.getCapacityBytes()),
+                formatCount(fs.countFiles(fs.getRoot())),
+                formatCount(fs.countDirectories(fs.getRoot()) - 1)));
     }
 
-    private FileBlockInfo getBlockInfo(FsNode node, int blockIndex, int blockSize) {
-        if (node == null) return null;
-        if (!node.isDirectory()) {
-            List<Integer> blocks = node.getBlocks();
-            if (blocks.contains(blockIndex)) {
-                int lastBlock = blocks.get(blocks.size() - 1);
-                int slack = 0;
-                int used = blockSize;
-                if (blockIndex == lastBlock) {
-                    int remainder = node.getSizeBytes() % blockSize;
-                    slack = (remainder == 0) ? 0 : (blockSize - remainder);
-                    used = blockSize - slack;
-                }
-                return new FileBlockInfo(node.getName(), used, slack);
+    static String formatCount(long value) {
+        return String.format(Locale.forLanguageTag("pt-BR"), "%,d", value);
+    }
+
+    /** Formata bytes em B/KiB/MiB/GiB/TiB. */
+    static String formatBytes(long bytes) {
+        String[] units = {"B", "KiB", "MiB", "GiB", "TiB", "PiB"};
+        double value = bytes;
+        int unit = 0;
+        while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
+        if (unit == 0) return bytes + " B";
+        return (value == Math.floor(value) ? String.valueOf((long) value) : String.format(Locale.forLanguageTag("pt-BR"), "%.1f", value))
+                + " " + units[unit];
+    }
+
+    /** Resume a lista de blocos em faixas: "0-99, 150, 200-210 ...". */
+    private static String formatBlockRanges(FsNode file) {
+        StringBuilder out = new StringBuilder();
+        int count = file.getBlockCount();
+        int ranges = 0;
+        int i = 0;
+        while (i < count) {
+            int start = file.getBlock(i);
+            int length = 1;
+            while (i + length < count && file.getBlock(i + length) == start + length) length++;
+            if (ranges == MAX_RANGES_SHOWN) {
+                int remainingRanges = 1;
+                for (int j = i + length; j < count; j++) if (file.getBlock(j) != file.getBlock(j - 1) + 1) remainingRanges++;
+                out.append(", ... (+").append(formatCount(remainingRanges)).append(" faixa(s), ")
+                   .append(formatCount(count - i)).append(" bloco(s))");
+                break;
             }
-            if (node.getIndexBlock() != null && node.getIndexBlock() == blockIndex) {
-                return new FileBlockInfo(node.getName() + " [Index]", blockSize, 0);
-            }
-        } else {
-            for (FsNode child : node.getChildren()) {
-                FileBlockInfo info = getBlockInfo(child, blockIndex, blockSize);
-                if (info != null) return info;
-            }
+            if (ranges > 0) out.append(", ");
+            out.append(start);
+            if (length > 1) out.append('-').append(start + length - 1);
+            ranges++;
+            i += length;
         }
-        return null;
+        return "[" + out + "]";
     }
-
-    private record FileBlockInfo(String owner, int usedSpace, int slackSpace) {}
 
     private void refreshLoggedUserMenu() {
         loggedUser.setText(fs.getCurrentUser().username());
@@ -650,8 +748,10 @@ public class FileSystemController {
             s.append("[OWNER]: ").append(n.getOwner().username()).append('\n')
              .append("[ESTRATÉGIA]: ").append(n.getAllocationStrategy()).append('\n')
              .append("[PERMISSÕES]: ").append(formatPermissions(n)).append('\n')
-             .append("[TAMANHO]: ").append(n.getSizeBytes()).append(" bytes\n")
-             .append("[BLOCOS ALOCADOS]: ").append(n.getBlocks());
+             .append("[TAMANHO]: ").append(formatCount(n.getSizeBytes())).append(" bytes (")
+                    .append(formatBytes(n.getSizeBytes())).append(")\n")
+             .append("[BLOCOS ALOCADOS]: ").append(formatCount(n.getBlockCount())).append(" bloco(s) ")
+                    .append(formatBlockRanges(n));
             if (n.getIndexBlock() != null) s.append("\n[BLOCO ÍNDICE]: ").append(n.getIndexBlock());
         } else {
             s.append("[ITENS NA PASTA]: ").append(n.getChildren().size());
@@ -680,7 +780,7 @@ public class FileSystemController {
         a.showAndWait();
     }
 
-    private record FileInput(String name, int size) {}
+    private record FileInput(String name, long size) {}
     private record PermissionInput(User user, java.util.Set<Permission> permissions) {}
 }
 

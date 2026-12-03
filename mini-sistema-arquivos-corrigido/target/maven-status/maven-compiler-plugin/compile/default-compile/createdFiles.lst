@@ -1,14 +1,17 @@
 com\minifs\cenarios\Cenarios$Passo.class
 com\minifs\CenariosApp.class
 com\minifs\CenariosApp$1.class
-com\minifs\controller\FileSystemController$FileBlockInfo.class
 com\minifs\cenarios\Cenarios$Cenario.class
 com\minifs\controller\FileSystemController$PermissionInput.class
 com\minifs\cenarios\Cenarios$Mensagem.class
+com\minifs\model\FsNode$BlocksView.class
 com\minifs\cenarios\Cenarios$1.class
 com\minifs\model\AllocationStrategy.class
+com\minifs\controller\FileSystemController$DiskPreset.class
 com\minifs\cenarios\Cenarios$Celula.class
 com\minifs\cenarios\Cenarios.class
+com\minifs\controller\BlockOwnerIndex.class
+com\minifs\controller\BlockOwnerIndex$Owner.class
 com\minifs\controller\FileSystemController.class
 com\minifs\cenarios\Cenarios$TipoMensagem.class
 com\minifs\CenariosAlocacao.class
@@ -20,5 +23,8 @@ com\minifs\controller\FileSystemController$FileInput.class
 com\minifs\cenarios\Cenarios$Roteiro.class
 com\minifs\model\Permission.class
 com\minifs\cenarios\Cenarios$ArquivoInfo.class
+com\minifs\controller\DiskMapView.class
 com\minifs\cenarios\Cenarios$Disco.class
+com\minifs\controller\BlockOwnerIndex$Builder.class
 com\minifs\CenariosAlocacao$1.class
+com\minifs\controller\FileSystemController$DiskConfig.class
